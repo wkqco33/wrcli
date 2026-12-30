@@ -131,7 +131,10 @@ mod tests {
 
     #[test]
     fn failing_pager_is_reported_as_failed() {
-        assert_eq!(run_pager("exit 1", "hello", None), PagerOutcome::Failed);
+        assert_eq!(
+            run_pager("cat >/dev/null; exit 1", "hello", None),
+            PagerOutcome::Failed
+        );
     }
 
     #[test]
