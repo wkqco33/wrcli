@@ -1,5 +1,6 @@
 use super::{Color, Style, stdout_is_styled, stdout_is_terminal};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const DEFAULT_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -22,6 +23,7 @@ pub struct Spinner {
     frames: &'static [&'static str],
     style: Style,
     message_style: Style,
+    finished: AtomicBool,
 }
 
 impl Spinner {
@@ -32,6 +34,7 @@ impl Spinner {
             frames: DEFAULT_FRAMES,
             style: Style::new().fg(Color::Cyan).bold(),
             message_style: Style::new(),
+            finished: AtomicBool::new(false),
         }
     }
 
@@ -87,18 +90,59 @@ impl Spinner {
     }
 
     /// Finishes the spinner. On a TTY clears/ends the line, otherwise prints nothing extra.
+    /// Repeated calls (including after `finish_with_message`) are ignored.
     pub fn finish(&self) {
-        if stdout_is_terminal() {
-            println!();
+        if let Some(out) = self.finish_output(stdout_is_terminal()) {
+            print!("{out}");
         }
     }
 
-    /// Finishes the spinner and prints a final completion message.
+    /// Finishes the spinner and prints a final completion message. Repeated calls are ignored.
     pub fn finish_with_message(&self, msg: &str) {
-        if stdout_is_terminal() {
-            println!("\r{}", msg);
-        } else {
-            println!("{}", msg);
+        if let Some(out) = self.finish_message_output(msg, stdout_is_terminal()) {
+            print!("{out}");
         }
+    }
+
+    fn finish_output(&self, is_tty: bool) -> Option<String> {
+        if self.finished.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        is_tty.then(|| "\n".to_owned())
+    }
+
+    fn finish_message_output(&self, msg: &str, is_tty: bool) -> Option<String> {
+        if self.finished.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        Some(if is_tty {
+            format!("\r{msg}\n")
+        } else {
+            format!("{msg}\n")
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_is_idempotent() {
+        let s = Spinner::new("Working");
+        assert_eq!(s.finish_output(true), Some("\n".to_owned()));
+        assert_eq!(s.finish_output(true), None);
+        assert_eq!(s.finish_message_output("Done", true), None);
+    }
+
+    #[test]
+    fn finish_with_message_is_idempotent() {
+        let s = Spinner::new("Working");
+        assert_eq!(
+            s.finish_message_output("Done", false),
+            Some("Done\n".to_owned())
+        );
+        assert_eq!(s.finish_message_output("Done", false), None);
+        assert_eq!(s.finish_output(true), None);
     }
 }

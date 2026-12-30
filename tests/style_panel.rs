@@ -77,3 +77,17 @@ fn panel_korean_and_english_mixed_alignment() {
         assert_eq!(r, first, "line {i} right border at {r}, expected {first}");
     }
 }
+
+#[test]
+fn panel_enforces_fixed_width() {
+    let out = Panel::new("abcdefghij\nshort").width(5).render(false);
+    for line in out.lines() {
+        assert_eq!(
+            wrcli::style::display_width(line),
+            9,
+            "line width mismatch: {line:?}"
+        );
+    }
+    assert!(out.contains("abcd…"));
+    assert!(out.contains("short"));
+}

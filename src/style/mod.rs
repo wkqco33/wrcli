@@ -240,9 +240,59 @@ pub fn display_width(s: &str) -> usize {
             }
         }
 
-        width += if is_cjk(c) { 2 } else { 1 };
+        width += char_width(c);
     }
     width
+}
+
+/// Zero-width code points: combining marks, variation selectors, joiners and format controls.
+fn is_zero_width(c: char) -> bool {
+    let u = c as u32;
+    matches!(u,
+        0x0300..=0x036F |
+        0x0483..=0x0489 |
+        0x1AB0..=0x1AFF |
+        0x1DC0..=0x1DFF |
+        0x200B..=0x200F |
+        0x20D0..=0x20FF |
+        0xFE00..=0xFE0F |
+        0xFE20..=0xFE2F |
+        0xFEFF |
+        0xE0100..=0xE01EF
+    )
+}
+
+fn char_width(c: char) -> usize {
+    if is_zero_width(c) {
+        0
+    } else if is_cjk(c) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Truncates `s` to at most `max` display columns, appending `…` when truncated.
+pub(crate) fn truncate_display(s: &str, max: usize) -> String {
+    if display_width(s) <= max {
+        return s.to_owned();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let budget = max - 1;
+    let mut out = String::new();
+    let mut width = 0;
+    for c in s.chars() {
+        let w = char_width(c);
+        if width + w > budget {
+            break;
+        }
+        out.push(c);
+        width += w;
+    }
+    out.push('…');
+    out
 }
 
 fn is_cjk(c: char) -> bool {
@@ -283,7 +333,6 @@ fn is_cjk(c: char) -> bool {
         // Fullwidth Forms
         0xFF01..=0xFF60 |
         0xFFE0..=0xFFE6 |
-        0x2600..=0x27BF |
         0x1F300..=0x1FAFF |
         0x1B000..=0x1B12F |
         0x20000..=0x2FA1F |

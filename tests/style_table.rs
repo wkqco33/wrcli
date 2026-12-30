@@ -97,3 +97,37 @@ fn table_korean_and_english_mixed_alignment() {
         );
     }
 }
+
+#[test]
+fn display_width_zero_width_and_dingbats() {
+    use wrcli::style::display_width;
+    assert_eq!(display_width("e\u{301}"), 1);
+    assert_eq!(display_width("\u{2764}\u{fe0f}"), 1);
+    assert_eq!(display_width("✓"), 1);
+    assert_eq!(display_width("✗"), 1);
+    assert_eq!(display_width("한글"), 4);
+}
+
+#[test]
+fn table_multiline_cell_keeps_column_alignment() {
+    let out = Table::new()
+        .border(false)
+        .headers(["A", "B"])
+        .row(["line1\nlongline2", "x"])
+        .render(false);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(lines[2].starts_with("line1  "));
+    assert!(lines[3].starts_with("longline2  "));
+}
+
+#[test]
+fn table_plain_output_escapes_line_breaks() {
+    let out = Table::new()
+        .headers(["A", "B"])
+        .row(["x\ny", "p\tq"])
+        .render_plain();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1], "x y\tp q");
+}

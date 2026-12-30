@@ -304,6 +304,11 @@ fn build_flag_rhs(flag: &Flag, s: &HelpStyles) -> String {
             }
             FlagValue::Int(i) => buf.push_str(&i.to_string()),
             FlagValue::Float(f) => buf.push_str(&f.to_string()),
+            FlagValue::StringVec(v) => buf.push_str(&v.join(",")),
+            FlagValue::IntVec(v) => {
+                let joined: Vec<String> = v.iter().map(i64::to_string).collect();
+                buf.push_str(&joined.join(","));
+            }
             _ => {}
         }
         buf.push(')');

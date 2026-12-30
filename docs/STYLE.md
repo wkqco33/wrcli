@@ -229,7 +229,7 @@ let out = Panel::new("Deploy complete.\nAll services healthy.")
 | `.content_align(Align)` | Content alignment (`Left`/`Center`/`Right`) |
 | `.border_style(Style)` | Border line style |
 | `.padding(usize)` | Left/right padding |
-| `.width(usize)` | Fixed inner width |
+| `.width(usize)` | Fixed inner width (content and titles longer than this are truncated with `…`) |
 
 ---
 
@@ -255,7 +255,7 @@ let out = Rule::new()
 | `.align(Align)` | Title alignment (`Left`/`Center`/`Right`, default `Center`) |
 | `.style(Style)` | Line style |
 | `.title_style(Style)` | Title style |
-| `.width(usize)` | Line width (default 80) |
+| `.width(usize)` | Line width (default 80, measured in display columns even for wide line characters) |
 | `.line_char(char)` | Line character (default `─`) |
 
 ---

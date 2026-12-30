@@ -74,7 +74,6 @@ impl Rule {
 
     /// Renders the rule as a `String`.
     pub fn render(&self, styled: bool) -> String {
-        let ch = self.line_char.to_string();
         if let Some(ref title) = self.title {
             let title_part = format!(" {} ", title);
             let remaining = self.width.saturating_sub(display_width(&title_part));
@@ -97,14 +96,25 @@ impl Rule {
             };
             format!(
                 "{}{}{}",
-                self.style.apply(&ch.repeat(left), styled),
+                self.style.apply(&fill_line(self.line_char, left), styled),
                 self.title_style.apply(&title_part, styled),
-                self.style.apply(&ch.repeat(right), styled),
+                self.style.apply(&fill_line(self.line_char, right), styled),
             )
         } else {
-            self.style.apply(&ch.repeat(self.width), styled)
+            self.style
+                .apply(&fill_line(self.line_char, self.width), styled)
         }
     }
+}
+
+/// Repeats `ch` to fill exactly `columns` display columns (pads with spaces for odd widths).
+fn fill_line(ch: char, columns: usize) -> String {
+    let cw = display_width(&ch.to_string()).max(1);
+    let count = columns / cw;
+    let rem = columns - count * cw;
+    let mut out = ch.to_string().repeat(count);
+    out.push_str(&" ".repeat(rem));
+    out
 }
 
 impl Default for Rule {

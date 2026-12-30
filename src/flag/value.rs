@@ -76,20 +76,31 @@ impl FlagValue {
 /// Returns `None` if the type does not match.
 pub(crate) fn flag_value_from_config(default: &FlagValue, cv: ConfigValue) -> Option<FlagValue> {
     match default {
-        FlagValue::Bool(_) => cv.as_bool().map(FlagValue::Bool),
-        FlagValue::Int(_) => cv.as_int().map(FlagValue::Int),
-        FlagValue::Float(_) => cv.as_float().map(FlagValue::Float),
-        FlagValue::String(_) => cv.as_str().map(str::to_owned).map(FlagValue::String),
-        FlagValue::StringVec(_) => cv.as_array().map(|arr| {
-            FlagValue::StringVec(
+        FlagValue::Bool(_) => cv.to_bool_coerce().map(FlagValue::Bool),
+        FlagValue::Int(_) => cv.to_int_coerce().map(FlagValue::Int),
+        FlagValue::Float(_) => cv.to_float_coerce().map(FlagValue::Float),
+        FlagValue::String(_) => cv.to_string_coerce().map(FlagValue::String),
+        FlagValue::StringVec(_) => match &cv {
+            ConfigValue::Array(arr) => Some(FlagValue::StringVec(
                 arr.iter()
-                    .filter_map(ConfigValue::as_str)
-                    .map(str::to_owned)
+                    .filter_map(ConfigValue::to_string_coerce)
                     .collect(),
-            )
-        }),
-        FlagValue::IntVec(_) => cv
-            .as_array()
-            .map(|arr| FlagValue::IntVec(arr.iter().filter_map(ConfigValue::as_int).collect())),
+            )),
+            other => other
+                .to_string_coerce()
+                .map(|s| FlagValue::StringVec(vec![s])),
+        },
+        FlagValue::IntVec(_) => match &cv {
+            ConfigValue::Array(arr) => Some(FlagValue::IntVec(
+                arr.iter().filter_map(ConfigValue::to_int_coerce).collect(),
+            )),
+            other => other.to_string_coerce().map(|s| {
+                FlagValue::IntVec(
+                    s.split(',')
+                        .filter_map(|p| p.trim().parse::<i64>().ok())
+                        .collect(),
+                )
+            }),
+        },
     }
 }

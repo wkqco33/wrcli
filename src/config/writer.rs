@@ -1,6 +1,7 @@
 #[cfg(any(
     feature = "toml-config",
     feature = "json-config",
+    feature = "yaml-config",
     feature = "dotenv-config",
     feature = "properties-config",
     feature = "ini-config"
@@ -9,6 +10,7 @@ use super::ConfigValue;
 #[cfg(any(
     feature = "toml-config",
     feature = "json-config",
+    feature = "yaml-config",
     feature = "dotenv-config",
     feature = "properties-config",
     feature = "ini-config"
@@ -25,6 +27,8 @@ pub(super) fn serialize(values: &SettingsMap, ext: &str, path: &str) -> Result<S
         "toml" => to_toml(values, path),
         #[cfg(feature = "json-config")]
         "json" => to_json(values, path),
+        #[cfg(feature = "yaml-config")]
+        "yaml" | "yml" => Ok(to_yaml(values)),
         #[cfg(feature = "dotenv-config")]
         "env" | "dotenv" => Ok(to_dotenv(values)),
         #[cfg(feature = "properties-config")]
@@ -63,8 +67,39 @@ fn flatten<'a>(values: &'a SettingsMap, prefix: &str, out: &mut Vec<(String, &'a
 fn scalar_string(value: &ConfigValue) -> String {
     match value {
         ConfigValue::String(s) => s.clone(),
+        ConfigValue::Array(arr) => arr.iter().map(scalar_string).collect::<Vec<_>>().join(","),
         other => other.to_string_coerce().unwrap_or_default(),
     }
+}
+
+/// Escapes a value for single-line text formats (dotenv, properties, ini).
+#[cfg(any(
+    feature = "dotenv-config",
+    feature = "properties-config",
+    feature = "ini-config"
+))]
+fn escape_text(s: &str) -> String {
+    let needs_quote = s.is_empty()
+        || s.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\' | '#' | ';' | '=')
+        });
+    if !needs_quote {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(feature = "json-config")]
@@ -148,8 +183,8 @@ fn to_dotenv(values: &SettingsMap) -> String {
     for (key, value) in flat {
         out.push_str(&format!(
             "{}={}\n",
-            key.to_uppercase(),
-            scalar_string(value)
+            key.to_lowercase(),
+            escape_text(&scalar_string(value))
         ));
     }
     out
@@ -161,7 +196,11 @@ fn to_properties(values: &SettingsMap) -> String {
     flatten(values, "", &mut flat);
     let mut out = String::new();
     for (key, value) in flat {
-        out.push_str(&format!("{}={}\n", key, scalar_string(value)));
+        out.push_str(&format!(
+            "{}={}\n",
+            key.to_lowercase(),
+            escape_text(&scalar_string(value))
+        ));
     }
     out
 }
@@ -170,18 +209,117 @@ fn to_properties(values: &SettingsMap) -> String {
 fn to_ini(values: &SettingsMap) -> String {
     let mut out = String::new();
     for (key, entry) in values {
-        match entry {
-            SettingsEntry::Map(m) => {
-                out.push_str(&format!("[{}]\n", key));
-                for (child_key, child) in m {
-                    if let SettingsEntry::Value(v) = child {
-                        out.push_str(&format!("{}={}\n", child_key, scalar_string(v)));
-                    }
-                }
-                out.push('\n');
-            }
-            SettingsEntry::Value(v) => out.push_str(&format!("{}={}\n", key, scalar_string(v))),
+        if let SettingsEntry::Value(v) = entry {
+            out.push_str(&format!(
+                "{}={}\n",
+                key.to_lowercase(),
+                escape_text(&scalar_string(v))
+            ));
         }
     }
+    write_ini_sections(values, "", &mut out);
     out
+}
+
+#[cfg(feature = "ini-config")]
+fn write_ini_sections(values: &SettingsMap, prefix: &str, out: &mut String) {
+    for (key, entry) in values {
+        let SettingsEntry::Map(m) = entry else {
+            continue;
+        };
+        let section = if prefix.is_empty() {
+            key.to_lowercase()
+        } else {
+            format!("{}.{}", prefix, key.to_lowercase())
+        };
+        out.push_str(&format!("[{}]\n", section));
+        for (child_key, child) in m {
+            if let SettingsEntry::Value(v) = child {
+                out.push_str(&format!(
+                    "{}={}\n",
+                    child_key.to_lowercase(),
+                    escape_text(&scalar_string(v))
+                ));
+            }
+        }
+        out.push('\n');
+        write_ini_sections(m, &section, out);
+    }
+}
+
+#[cfg(feature = "yaml-config")]
+fn to_yaml(values: &SettingsMap) -> String {
+    let mut out = String::new();
+    write_yaml_map(values, 0, &mut out);
+    out
+}
+
+#[cfg(feature = "yaml-config")]
+fn write_yaml_map(values: &SettingsMap, indent: usize, out: &mut String) {
+    use std::fmt::Write as _;
+    let pad = " ".repeat(indent);
+    for (key, entry) in values {
+        let k = yaml_key(key);
+        match entry {
+            SettingsEntry::Map(m) => {
+                let _ = writeln!(out, "{pad}{k}:");
+                write_yaml_map(m, indent + 2, out);
+            }
+            SettingsEntry::Value(ConfigValue::Array(arr)) if !arr.is_empty() => {
+                let _ = writeln!(out, "{pad}{k}:");
+                let item_pad = " ".repeat(indent + 2);
+                for item in arr {
+                    let _ = writeln!(out, "{item_pad}- {}", yaml_scalar(item));
+                }
+            }
+            SettingsEntry::Value(v) => {
+                let _ = writeln!(out, "{pad}{k}: {}", yaml_scalar(v));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "yaml-config")]
+fn yaml_scalar(value: &ConfigValue) -> String {
+    match value {
+        ConfigValue::Bool(b) => b.to_string(),
+        ConfigValue::Int(i) => i.to_string(),
+        ConfigValue::Float(f) => f.to_string(),
+        ConfigValue::String(s) => yaml_quoted(s),
+        ConfigValue::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(yaml_scalar).collect();
+            format!("[{}]", items.join(", "))
+        }
+    }
+}
+
+#[cfg(feature = "yaml-config")]
+fn yaml_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(feature = "yaml-config")]
+fn yaml_key(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if bare {
+        key.to_owned()
+    } else {
+        yaml_quoted(key)
+    }
 }

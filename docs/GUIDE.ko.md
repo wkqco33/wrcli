@@ -292,7 +292,7 @@ app deploy --profile prod   # 오류: 알 수 없는 플래그
 
 ### 내장 `help` 서브커맨드
 
-`help`를 직접 서브커맨드로 등록하지 않았다면 내장 `help`가 자동으로 동작한다.
+`help`를 직접 서브커맨드로 등록하지 않았다면, 서브커맨드를 가진 커맨드에서 내장 `help`가 자동으로 동작한다. 리프 커맨드(서브커맨드 없음)는 `help`를 일반 위치 인수로 받는다.
 사용자가 `help`를 등록하면 내장 동작은 비활성화된다.
 
 ```sh
@@ -484,8 +484,8 @@ assert!(!stdout_is_styled());
 
 `stdout_is_terminal()` / `stdin_is_terminal()`로 색상과 무관한 TTY 여부를 확인할 수 있다.
 
-긴 출력은 `style::pager::page(&text)`로 넘기면 stdout이 TTY일 때만 `PAGER`(기본 `less -FIRX`)로
-보내고, 파이프/CI에서는 그대로 출력한다.
+긴 출력은 `style::pager::page(&text)`로 넘기면 stdout이 TTY일 때만 `PAGER`(기본 `less -FIRX`, 빈 값도 기본값 사용)로
+보내고, 파이프/CI에서는 그대로 출력한다. 페이저를 중간에 종료해도 본문을 다시 출력하지 않는다.
 
 ```rust
 wrcli::style::pager::page(&long_text)?;
@@ -879,7 +879,12 @@ ctx.config.write_config_as("out.toml")?;
 ctx.config.safe_write_config_as("out.json")?; // Err(ConfigFileExists)
 ```
 
-쓰기 지원 포맷: TOML, JSON, INI, dotenv, properties (해당 피처 활성화 시).
+쓰기는 원자적(temp 파일 + rename, Unix에서 mode `0600`)이며, `safe_write_config_as`는
+dangling symlink를 따르지 않고 원자적으로 존재 여부를 확인합니다.
+
+쓰기 지원 포맷: TOML, JSON, YAML, INI, dotenv, properties (해당 피처 활성화 시).
+텍스트 포맷(INI/dotenv/properties)은 값을 인용·이스케이프해 개행·따옴표·배열이 `read_in_config`로
+그대로 복원됩니다. 배열 원소는 스칼라만 허용하며, 배열 안에 객체가 있는 파일은 `ConfigParseError`로 거부합니다.
 
 ### 구조체 역직렬화
 
@@ -960,7 +965,7 @@ let _watcher = cfg.watch_config()?; // drop하면 감시 중단
 ## Completion 스크립트 생성
 
 `Command::gen_completion(shell)`로 bash / zsh / fish용 자동완성 스크립트를
-생성합니다. 서브커맨드와 플래그를 재귀적으로 수집합니다.
+생성합니다. 커맨드 경로별로 해당 커맨드의 서브커맨드와 플래그만 제안합니다.
 
 ```rust
 let bash_script = Command::new("myapp")

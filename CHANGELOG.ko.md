@@ -7,6 +7,47 @@
 
 ## [Unreleased]
 
+### Added
+
+- **설정**: `write_config_as`가 YAML 출력을 지원합니다.
+- **설정**: `Config::sub`이 부모 알리아스를 재기준화해 서브트리 내 알리아스가 동작합니다.
+
+### Fixed
+
+- **설정**: `get_duration`이 비ASCII 단위에서 panic하던 문제와 `µs`/`μs` 파싱 오류 수정;
+  `get_time`이 짧거나 잘못된 오프셋과 존재하지 않는 날짜를 거부.
+- **설정 → 플래그 폴백**: env/파일 값을 타입 변환으로 시딩(`"true"` → `Bool`, `8080` → `Float`,
+  `"1,2"` → `IntVec`)하도록 수정하고, CLI 플래그 값을 정규화 키로 바인딩해 커스텀 구분자와
+  알리아스가 동작하도록 수정.
+- **플래그**: `StringVec`/`IntVec`의 단축 플래그(`-t a -t b`)가 정상 누적되도록 수정;
+  잘못된 `--bool=value` 입력은 `false`로 조용히 처리되지 않고 `InvalidFlagValue`를 반환.
+- **커맨드 디스패치**: `--help`/`--version`/`--no-color`/`--color` 스캔이 `--` 센티널을
+  존중하고 플래그 값을 건너뛰도록 수정; built-in `help`는 서브커맨드가 있는 커맨드에서만 동작해
+  리프 커맨드가 `"help"` 위치 인수를 받을 수 있음.
+- **컴플리션**: 스크립트의 작은따옴표/`]`/`:` 이스케이프 및 커맨드 경로별 서브커맨드/플래그
+  스코핑 수정; `complete()`가 `--`와 단축 플래그 값을 파서와 동일하게 처리.
+- **스타일**: `display_width`가 제로폭 코드포인트(조합 문자, 이모지 변형 선택자)를 무시하고
+  `✓`/`✗` 같은 기호 폭을 더 이상 과대 계산하지 않음; `Table`이 멀티라인 셀을 테두리 깨짐 없이
+  렌더링하고 `render_plain`에서 개행을 이스케이프.
+- **설정 쓰기**: `write_config_as`를 원자적(temp 파일 + rename, Unix에서 mode `0600`)으로 변경;
+  `safe_write_config_as`는 원자적 존재 확인을 사용하고 dangling symlink를 거부.
+- **에러**: `UnsupportedConfigFormat` 메시지에 활성화된 `ini`/`dotenv`/`properties` 포함.
+- **스타일**: 빈 `PAGER`는 기본 페이저로 폴백하고, 페이저 종료 시 출력 재덤프 제거;
+  `Progress::finish`/`Spinner::finish`/`finish_with_message` 멱등화.
+- **환경변수 getter**: 공백 트림 및 bool 대소문자 무시; `set_config_type` 대소문자 무시;
+  `Color::from_name`이 대문자 `RGB(...)` 허용 및 잘못된 hex 문자열 거부.
+- **설정 writer**: dotenv/properties/ini 값을 인용·이스케이프(개행, 따옴표, 배열)해
+  `read_in_config`로 복원되도록 수정; INI 중첩 섹션 출력; dotenv 키를 파서와 동일하게 소문자화.
+- **설정 파서**: 스칼라가 아닌 원소를 가진 배열(TOML 배열 테이블, JSON/YAML 객체 배열)이
+  조용히 빈 배열이 되지 않고 `ConfigParseError`를 반환.
+- **스타일**: `Panel::width` 강제(본문·제목 `…`로 절단), `Rule`이 전각 선 문자를 표시 열로
+  계산, `Tree`가 자식 `guide_style`로 조상 접두부를 다시 칠하지 않도록 수정.
+
+### Security
+
+- `signal`(Ctrl-C 핸들러)이 핸들러 내부에서 `OnceLock::get`을 호출하지 않도록 수정;
+  메시지를 atomic으로 저장하고 `sigaction`으로 핸들러 설치.
+
 ## [0.5.0] - 2026-09-14
 
 ### Added

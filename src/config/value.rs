@@ -83,7 +83,7 @@ impl ConfigValue {
     pub(crate) fn to_bool_coerce(&self) -> Option<bool> {
         match self {
             ConfigValue::Bool(b) => Some(*b),
-            ConfigValue::String(s) => match s.as_str() {
+            ConfigValue::String(s) => match s.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" => Some(true),
                 "false" | "0" | "no" => Some(false),
                 _ => None,
@@ -143,18 +143,18 @@ fn parse_duration(s: &str) -> Option<Duration> {
     let mut rest = s;
     while !rest.is_empty() {
         let num_len = rest
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.')
-            .count();
+            .char_indices()
+            .find(|(_, c)| !(c.is_ascii_digit() || *c == '.'))
+            .map_or(rest.len(), |(i, _)| i);
         if num_len == 0 {
             return None;
         }
         let value: f64 = rest[..num_len].parse().ok()?;
         let after = &rest[num_len..];
         let unit_len = after
-            .chars()
-            .take_while(|c| !c.is_ascii_digit() && *c != '.')
-            .count();
+            .char_indices()
+            .find(|(_, c)| c.is_ascii_digit() || *c == '.')
+            .map_or(after.len(), |(i, _)| i);
         let multiplier = match &after[..unit_len] {
             "ns" => 1e-9,
             "us" | "µs" | "μs" => 1e-6,
@@ -241,7 +241,8 @@ fn parse_rfc3339(s: &str) -> Option<SystemTime> {
     if &s[13..14] != ":"
         || &s[16..17] != ":"
         || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || day == 0
+        || day > days_in_month(year, month)
         || hour > 23
         || minute > 59
         || second > 60
@@ -267,16 +268,19 @@ fn parse_rfc3339(s: &str) -> Option<SystemTime> {
     let offset_secs: i64 = match rest {
         "" | "Z" | "z" => 0,
         _ => {
-            let sign = match rest.as_bytes().first() {
-                Some(b'+') => 1,
-                Some(b'-') => -1,
-                _ => return None,
-            };
-            if &rest[3..4] != ":" {
+            if rest.len() != 6 || rest.as_bytes()[3] != b':' {
                 return None;
             }
+            let sign = match rest.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
             let hours: i64 = rest.get(1..3)?.parse().ok()?;
             let minutes: i64 = rest.get(4..6)?.parse().ok()?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
             sign * (hours * 3600 + minutes * 60)
         }
     };
@@ -289,6 +293,18 @@ fn parse_rfc3339(s: &str) -> Option<SystemTime> {
 }
 
 /// Civil date to days since the Unix epoch (Howard Hinnant's algorithm).
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap { 29 } else { 28 }
+        }
+        _ => 0,
+    }
+}
+
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;

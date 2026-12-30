@@ -121,3 +121,25 @@ fn invalid_flag_value_mentions_help() {
         "usage hint missing: {err}"
     );
 }
+
+#[test]
+fn double_dash_makes_help_a_literal_positional() {
+    let out = Arc::new(Mutex::new(Vec::<String>::new()));
+    let out2 = out.clone();
+    Command::new("echo")
+        .on_run(move |ctx| *out2.lock().unwrap() = ctx.args.clone())
+        .execute_with(args("-- --help"))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), vec!["--help"]);
+}
+
+#[test]
+fn leaf_command_receives_help_as_positional_argument() {
+    let out = Arc::new(Mutex::new(Vec::<String>::new()));
+    let out2 = out.clone();
+    Command::new("echo")
+        .on_run(move |ctx| *out2.lock().unwrap() = ctx.args.clone())
+        .execute_with(args("help"))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), vec!["help"]);
+}

@@ -3,7 +3,6 @@
 use super::Command;
 use super::dispatch::takes_value;
 use crate::error::Result;
-use crate::flag::Flag;
 
 /// Whether to include the built-in `help` subcommand in the list.
 ///
@@ -13,159 +12,261 @@ fn builtin_help_available(cmd: &Command) -> bool {
     cmd.find_subcommand("help").is_none() && cmd.subcommands.iter().any(|c| !c.hidden)
 }
 
-/// Recursively collect subcommand names reachable from `cmd`.
-fn collect_commands(cmd: &Command, out: &mut Vec<String>) {
+/// Collect the command tree as `(space-separated path, command)`; the root has an empty path.
+fn collect_command_tree<'a>(cmd: &'a Command, prefix: &str, out: &mut Vec<(String, &'a Command)>) {
+    out.push((prefix.to_owned(), cmd));
     for sub in &cmd.subcommands {
         if sub.hidden {
             continue;
         }
-        out.push(sub.name.clone());
-        collect_commands(sub, out);
+        let path = if prefix.is_empty() {
+            sub.name.clone()
+        } else {
+            format!("{prefix} {}", sub.name)
+        };
+        collect_command_tree(sub, &path, out);
     }
 }
 
-/// Collect flags for a command and all its subcommands, deduplicated by name.
-fn collect_flags<'a>(cmd: &'a Command, out: &mut Vec<&'a Flag>) {
+/// `(parent path, subcommand name, resulting path)` transitions for nested command routing.
+fn path_transitions(tree: &[(String, &Command)]) -> Vec<(String, String, String)> {
+    tree.iter()
+        .filter(|(p, _)| !p.is_empty())
+        .map(|(p, _)| match p.rsplit_once(' ') {
+            Some((parent, name)) => (parent.to_owned(), name.to_owned(), p.clone()),
+            None => (String::new(), p.clone(), p.clone()),
+        })
+        .collect()
+}
+
+/// Escape a description for a zsh `_arguments` spec (single quotes plus spec metacharacters).
+fn zsh_quote(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str("'\\''"),
+            '[' | ']' | ':' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape a description for a fish single-quoted literal.
+fn fish_quote(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+/// Completion words for one command: direct subcommands, own flags, and meta flags.
+fn completion_words(cmd: &Command) -> Vec<String> {
+    let mut words: Vec<String> = cmd
+        .subcommands
+        .iter()
+        .filter(|c| !c.hidden)
+        .map(|c| c.name.clone())
+        .collect();
+    if builtin_help_available(cmd) {
+        words.push("help".to_owned());
+    }
     for flag in cmd.flags.flags_iter() {
         if flag.hidden {
             continue;
         }
-        if !out.iter().any(|f| f.name == flag.name) {
-            out.push(flag);
+        if let Some(short) = flag.short {
+            words.push(format!("-{short}"));
         }
+        words.push(format!("--{}", flag.name));
     }
-    for sub in &cmd.subcommands {
-        collect_flags(sub, out);
+    words.push("--help".to_owned());
+    if cmd.version.is_some() {
+        words.push("--version".to_owned());
     }
-}
-
-/// Escape a description for single-quoted shell literals.
-fn quote(s: &str) -> String {
-    s.replace('\'', "\\'")
+    words
 }
 
 fn shell_bash(cmd: &Command, out: &mut String) {
     use std::fmt::Write as _;
 
-    let _ = write!(
+    let name = cmd.name.as_str();
+    let _ = writeln!(
         out,
-        "#!/usr/bin/env bash\n# bash completion for {name}\n\n_{name}() {{\n",
-        name = cmd.name
+        "#!/usr/bin/env bash\n# bash completion for {name}\n\n_{name}() {{"
     );
-    out.push_str("  local cur prev words cword\n");
-    out.push_str("  COMPREPLY=()\n");
-    out.push_str("  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n\n");
+    out.push_str(
+        "  local cur path i\n  COMPREPLY=()\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  path=\"\"\n",
+    );
 
-    let mut commands = Vec::new();
-    collect_commands(cmd, &mut commands);
-    if builtin_help_available(cmd) {
-        commands.push("help".to_owned());
-    }
-    if !commands.is_empty() {
-        out.push_str("  if [[ ${COMP_CWORD} -eq 1 ]]; then\n");
-        out.push_str("    COMPREPLY=( $(compgen -W \"");
-        out.push_str(&commands.join(" "));
-        out.push_str("\" -- \"$cur\") )\n");
-        out.push_str("    return 0\n");
-        out.push_str("  fi\n");
+    let mut tree = Vec::new();
+    collect_command_tree(cmd, "", &mut tree);
+    let transitions = path_transitions(&tree);
+    if !transitions.is_empty() {
+        out.push_str(
+            "  for ((i=1; i<COMP_CWORD; i++)); do\n    case \"$path|${COMP_WORDS[i]}\" in\n",
+        );
+        for (parent, sub, target) in &transitions {
+            let _ = writeln!(out, "      \"{parent}|{sub}\") path=\"{target}\" ;;");
+        }
+        out.push_str("    esac\n  done\n");
     }
 
-    let mut flags: Vec<&Flag> = Vec::new();
-    collect_flags(cmd, &mut flags);
-    let mut words: Vec<String> = flags
+    out.push_str("  case \"$path\" in\n");
+    for (path, node) in tree.iter().filter(|(p, _)| !p.is_empty()) {
+        let words = completion_words(node).join(" ");
+        let _ = writeln!(
+            out,
+            "    \"{path}\") COMPREPLY=( $(compgen -W \"{words}\" -- \"$cur\") ) ;;"
+        );
+    }
+    let root_words = completion_words(cmd).join(" ");
+    let _ = writeln!(
+        out,
+        "    \"\") COMPREPLY=( $(compgen -W \"{root_words}\" -- \"$cur\") ) ;;"
+    );
+    out.push_str("  esac\n  return 0\n}\n");
+    let _ = writeln!(out, "complete -F _{name} {name}");
+}
+
+/// Build zsh `_arguments` specs for one command: subcommands and own flags.
+fn zsh_specs(cmd: &Command) -> Vec<String> {
+    let mut specs: Vec<String> = cmd
+        .subcommands
         .iter()
-        .flat_map(|f| {
-            f.short
-                .map(|c| vec![format!("-{}", c), format!("--{}", f.name)])
-                .unwrap_or_else(|| vec![format!("--{}", f.name)])
-        })
+        .filter(|c| !c.hidden)
+        .map(|c| format!("{}: :{}", c.name, c.name))
         .collect();
-    words.push("--help".to_owned());
-    if cmd.version.is_some() {
-        words.push("--version".to_owned());
+    if builtin_help_available(cmd) {
+        specs.push("help: :help".to_owned());
     }
-    out.push_str("  COMPREPLY=( $(compgen -W \"");
-    out.push_str(&words.join(" "));
-    out.push_str("\" -- \"$cur\") )\n");
-    out.push_str("  return 0\n");
-    out.push_str("}\n");
-    let _ = writeln!(out, "complete -F _{name} {name}", name = cmd.name);
+    for flag in cmd.flags.flags_iter() {
+        if flag.hidden {
+            continue;
+        }
+        let usage = zsh_quote(&flag.usage);
+        if let Some(short) = flag.short {
+            specs.push(format!("-{short}[{usage}]"));
+        }
+        specs.push(format!("--{}[{}]", flag.name, usage));
+    }
+    specs.push("--help[Show help]".to_owned());
+    specs
 }
 
 fn shell_zsh(cmd: &Command, out: &mut String) {
     use std::fmt::Write as _;
 
-    let _ = write!(
-        out,
-        "#compdef {name}\n# zsh completion for {name}\n\n_arguments \\\n",
-        name = cmd.name
-    );
-
-    let mut commands = Vec::new();
-    collect_commands(cmd, &mut commands);
-    if builtin_help_available(cmd) {
-        commands.push("help".to_owned());
-    }
-    let mut flags: Vec<&Flag> = Vec::new();
-    collect_flags(cmd, &mut flags);
-
-    let mut specs: Vec<String> = commands
-        .iter()
-        .map(|name| format!("'{}: :{}'", name, name))
-        .collect();
-    for flag in flags {
-        let usage = quote(&flag.usage);
-        match flag.short {
-            Some(short) => specs.push(format!("'-{}[{}]'", short, usage)),
-            None => specs.push(format!("'--{}[{}]'", flag.name, usage)),
+    let name = cmd.name.as_str();
+    let _ = writeln!(out, "#compdef {name}\n# zsh completion for {name}\n");
+    let _ = writeln!(out, "_{name}() {{");
+    let mut tree = Vec::new();
+    collect_command_tree(cmd, "", &mut tree);
+    let transitions = path_transitions(&tree);
+    if !transitions.is_empty() {
+        out.push_str("  local path=\"\"\n  local w\n  for w in \"${words[@]:1}\"; do\n    case \"$path|$w\" in\n");
+        for (parent, sub, target) in &transitions {
+            let _ = writeln!(out, "      \"{parent}|{sub}\") path=\"{target}\" ;;");
         }
-        if flag.short.is_some() {
-            specs.push(format!("'--{}[{}]'", flag.name, usage));
-        }
+        out.push_str("    esac\n  done\n");
     }
-    specs.push("'--help[Show help]'".to_owned());
+    out.push_str("  local -a opts\n  case \"$path\" in\n");
 
+    for (path, node) in tree.iter().filter(|(p, _)| !p.is_empty()) {
+        let specs = zsh_specs(node);
+        let _ = writeln!(out, "    \"{path}\")");
+        let _ = writeln!(
+            out,
+            "      opts=( {} )",
+            specs
+                .iter()
+                .map(|s| format!("'{s}'"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        out.push_str("      _arguments $opts\n      ;;\n");
+    }
+
+    out.push_str("    *)\n      _arguments \\\n");
+    let specs = zsh_specs(cmd);
     let last = specs.len() - 1;
     for (i, spec) in specs.iter().enumerate() {
         if i == last {
-            let _ = writeln!(out, "  {}", spec);
+            let _ = writeln!(out, "        '{spec}'");
         } else {
-            let _ = writeln!(out, "  {} \\", spec);
+            let _ = writeln!(out, "        '{spec}' \\");
         }
+    }
+    out.push_str("      ;;\n  esac\n}\n");
+    let _ = writeln!(out, "_{name} \"$@\"");
+}
+
+/// fish condition matching a command path.
+fn fish_path_condition(tree: &[(String, &Command)], path: &str) -> String {
+    let node = tree.iter().find(|(p, _)| p == path).map(|(_, node)| *node);
+    let children: Vec<&str> = node
+        .map(|n| {
+            n.subcommands
+                .iter()
+                .filter(|c| !c.hidden)
+                .map(|c| c.name.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut parts: Vec<String> = Vec::new();
+    for seg in path.split_whitespace() {
+        parts.push(format!("__fish_seen_subcommand_from {seg}"));
+    }
+    if !children.is_empty() {
+        parts.push(format!(
+            "not __fish_seen_subcommand_from {}",
+            children.join(" ")
+        ));
+    }
+    if parts.is_empty() {
+        "true".to_owned()
+    } else {
+        parts.join("; and ")
     }
 }
 
 fn shell_fish(cmd: &Command, out: &mut String) {
     use std::fmt::Write as _;
 
-    let _ = write!(out, "# fish completion for {}\n\n", cmd.name);
+    let name = cmd.name.as_str();
+    let _ = writeln!(out, "# fish completion for {name}\n");
+    let mut tree = Vec::new();
+    collect_command_tree(cmd, "", &mut tree);
 
-    let mut commands = Vec::new();
-    collect_commands(cmd, &mut commands);
-    if builtin_help_available(cmd) {
-        commands.push("help".to_owned());
-    }
-    for name in &commands {
+    for (path, node) in &tree {
+        let cond = fish_path_condition(&tree, path);
+        for sub in node.subcommands.iter().filter(|c| !c.hidden) {
+            let _ = writeln!(
+                out,
+                "complete -c {name} -n '{cond}' -a {} -d 'subcommand'",
+                sub.name
+            );
+        }
+        if builtin_help_available(node) {
+            let _ = writeln!(out, "complete -c {name} -n '{cond}' -a help -d 'Show help'");
+        }
+        for flag in node.flags.flags_iter() {
+            if flag.hidden {
+                continue;
+            }
+            let short = flag.short.map(|c| format!("-s {c} ")).unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "complete -c {name} -f -n '{cond}' {short}-l {flag} -d '{usage}'",
+                flag = flag.name,
+                usage = fish_quote(&flag.usage),
+            );
+        }
         let _ = writeln!(
             out,
-            "complete -c {} -n '__fish_use_subcommand' -a {} -d 'subcommand'",
-            cmd.name, name
+            "complete -c {name} -f -n '{cond}' -l help -d 'Show help'"
         );
     }
-
-    let mut flags: Vec<&Flag> = Vec::new();
-    collect_flags(cmd, &mut flags);
-    for flag in flags {
-        let short = flag.short.map(|c| format!("-s {} ", c)).unwrap_or_default();
-        let _ = writeln!(
-            out,
-            "complete -c {name} -f {short}-l {flag} -d '{usage}'",
-            name = cmd.name,
-            flag = flag.name,
-            usage = quote(&flag.usage),
-        );
-    }
-    let _ = writeln!(out, "complete -c {} -l help -d 'Show help'", cmd.name);
 }
 
 impl Command {
@@ -196,10 +297,12 @@ impl Command {
 
         let mut cmd = self;
         let mut positional: Vec<String> = Vec::new();
+        let mut after_double_dash = false;
         let mut i = 0;
         while i < prior.len() {
             let tok = &prior[i];
             if tok == "--" {
+                after_double_dash = true;
                 positional.extend(prior[i + 1..].iter().cloned());
                 break;
             }
@@ -218,7 +321,13 @@ impl Command {
                 continue;
             }
             if tok.starts_with('-') && tok.len() > 1 {
-                i += 1;
+                let last = tok[1..].chars().last().unwrap();
+                let consumes_next = cmd
+                    .flags
+                    .short_flag(last)
+                    .map(|f| takes_value(&f.default))
+                    .unwrap_or(false);
+                i += if consumes_next { 2 } else { 1 };
                 continue;
             }
             if let Some(sub) = cmd
@@ -233,6 +342,15 @@ impl Command {
             }
             positional.push(tok.clone());
             i += 1;
+        }
+
+        if after_double_dash {
+            let mut out: Vec<String> = positional.clone();
+            if let Some(f) = &cmd.arg_candidates {
+                out.extend(f(&positional));
+            }
+            out.retain(|c| c.starts_with(&current));
+            return out;
         }
 
         if let Some(prefix) = current.strip_prefix("--") {

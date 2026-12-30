@@ -229,7 +229,7 @@ let out = Panel::new("배포 완료.\n모든 서비스가 정상입니다.")
 | `.content_align(Align)` | 본문 정렬 (`Left`/`Center`/`Right`) |
 | `.border_style(Style)` | 테두리 선 스타일 |
 | `.padding(usize)` | 좌우 패딩 |
-| `.width(usize)` | 내부 고정 폭 |
+| `.width(usize)` | 내부 고정 폭 (초과하는 본문·제목은 `…`로 잘림) |
 
 ---
 
@@ -255,7 +255,7 @@ let out = Rule::new()
 | `.align(Align)` | 제목 정렬 (`Left`/`Center`/`Right`, 기본 `Center`) |
 | `.style(Style)` | 선 스타일 |
 | `.title_style(Style)` | 제목 스타일 |
-| `.width(usize)` | 선 폭 (기본 80) |
+| `.width(usize)` | 선 폭 (기본 80, 전각 선 문자도 표시 열 기준으로 계산) |
 | `.line_char(char)` | 선 문자 (기본 `─`) |
 
 ---

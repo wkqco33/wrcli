@@ -86,3 +86,32 @@ fn standard_flag_names_are_not_registered_by_default() {
         .unwrap_err();
     assert!(matches!(err, WrCliError::UnknownFlag { .. }));
 }
+
+#[test]
+fn color_flags_after_double_dash_are_positional() {
+    let choice = capture(Command::new("app"), "-- --no-color", |ctx| {
+        (ctx.args.clone(), wrcli::style::color_choice())
+    });
+    assert_eq!(choice.0, vec!["--no-color"]);
+    assert_eq!(choice.1, wrcli::style::ColorChoice::Auto);
+}
+
+#[test]
+fn color_flag_as_flag_value_is_not_interpreted() {
+    let choice = capture(
+        Command::new("app").flag(wrcli::Flag::new(
+            "tag",
+            wrcli::FlagValue::String(String::new()),
+            "tag",
+        )),
+        "--tag --no-color",
+        |ctx| {
+            (
+                ctx.flags.get_string("tag").map(str::to_owned),
+                wrcli::style::color_choice(),
+            )
+        },
+    );
+    assert_eq!(choice.0.as_deref(), Some("--no-color"));
+    assert_eq!(choice.1, wrcli::style::ColorChoice::Auto);
+}

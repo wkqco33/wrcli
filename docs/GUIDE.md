@@ -287,7 +287,7 @@ Parent-local flags are not inherited into the help/completion listing, so they d
 
 ### Built-in `help` Subcommand
 
-If you have not registered `help` as a subcommand yourself, the built-in `help` works automatically. If the user registers `help`, the built-in behavior is disabled.
+If you have not registered `help` as a subcommand yourself, the built-in `help` works automatically on commands that have subcommands. Leaf commands (no subcommands) receive `help` as a normal positional argument. If the user registers `help`, the built-in behavior is disabled.
 
 ```sh
 myapp help                # root help
@@ -467,7 +467,7 @@ assert!(!stdout_is_styled());
 
 `stdout_is_terminal()` / `stdin_is_terminal()` let you check TTY-ness independently of color.
 
-Passing long output to `style::pager::page(&text)` sends it to `PAGER` (default `less -FIRX`) only when stdout is a TTY, and outputs it as-is in a pipe/CI.
+Passing long output to `style::pager::page(&text)` sends it to `PAGER` (default `less -FIRX`; an empty `PAGER` also uses the default) only when stdout is a TTY, and outputs it as-is in a pipe/CI. Quitting the pager early does not re-print the text.
 
 ```rust
 wrcli::style::pager::page(&long_text)?;
@@ -847,7 +847,11 @@ ctx.config.write_config_as("out.toml")?;
 ctx.config.safe_write_config_as("out.json")?; // Err(ConfigFileExists)
 ```
 
-Supported write formats: TOML, JSON, INI, dotenv, properties (when the corresponding feature is enabled).
+Writes are atomic (temp file + rename; mode `0600` on Unix), and `safe_write_config_as`
+checks existence atomically without following dangling symlinks.
+
+Supported write formats: TOML, JSON, YAML, INI, dotenv, properties (when the corresponding feature is enabled).
+Text formats (INI/dotenv/properties) quote and escape values so newlines, quotes, and arrays round-trip through `read_in_config`. Array elements must be scalars; files with nested objects inside arrays are rejected with `ConfigParseError`.
 
 ### Struct Deserialization
 
@@ -923,7 +927,7 @@ The `&CommandContext` passed to `on_run` / `on_run_e` callbacks bundles flags, c
 
 ## Generating Completion Scripts
 
-`Command::gen_completion(shell)` generates a completion script for bash / zsh / fish. It collects subcommands and flags recursively.
+`Command::gen_completion(shell)` generates a completion script for bash / zsh / fish. Each command path gets its own subcommands and flags, so nested commands never offer flags that belong to another command.
 
 ```rust
 let bash_script = Command::new("myapp")

@@ -7,6 +7,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Config**: `write_config_as` now supports YAML output.
+- **Config**: `Config::sub` rebases parent aliases so aliases into a subtree keep working.
+
+### Fixed
+
+- **Config**: `get_duration` no longer panics on non-ASCII units and now parses `µs`/`μs`;
+  `get_time` rejects short/malformed offsets and impossible calendar dates.
+- **Config → flag fallback**: env/file values now seed typed flags through coercion
+  (`"true"` → `Bool`, `8080` → `Float`, `"1,2"` → `IntVec`), and CLI flag values are bound
+  under canonical keys so custom delimiters and aliases work.
+- **Flags**: short-flag forms (`-t a -t b`) of `StringVec`/`IntVec` accumulate properly;
+  invalid `--bool=value` inputs now return `InvalidFlagValue` instead of silently becoming `false`.
+- **Command dispatch**: `--help`/`--version`/`--no-color`/`--color` scanning honors the `--`
+  sentinel and skips flag values; the built-in `help` subcommand is only active on commands that
+  have subcommands, so leaf commands receive `"help"` as a positional argument.
+- **Completion**: scripts escape single quotes/`]`/`:` correctly and scope subcommands and flags
+  to the current command path; `complete()` handles `--` and short-flag values like the parser.
+- **Style**: `display_width` ignores zero-width code points (combining marks, variation
+  selectors) and no longer over-counts dingbats like `✓`/`✗`; `Table` renders multi-line cells
+  without breaking borders and escapes line breaks in `render_plain`.
+- **Config write**: `write_config_as` writes atomically (temp file + rename, mode `0600` on
+  Unix); `safe_write_config_as` uses an atomic existence check and rejects dangling symlinks.
+- **Errors**: `UnsupportedConfigFormat` messages list `ini`, `dotenv`, and `properties` when enabled.
+- **Style**: empty `PAGER` falls back to the default pager, quitting a pager no longer re-dumps
+  output, and `Progress::finish`/`Spinner::finish`/`finish_with_message` are idempotent.
+- **Env getters**: environment values are trimmed and bool parsing is case-insensitive;
+  `set_config_type` is case-insensitive; `Color::from_name` accepts uppercase `RGB(...)` and
+  rejects malformed hex strings.
+- **Config writers**: dotenv/properties/ini values are quoted and escaped (newlines, quotes,
+  arrays) and round-trip through `read_in_config`; INI writes nested sections; dotenv keys are
+  lowercase consistently with the parser.
+- **Config parsers**: arrays containing non-scalar elements (TOML arrays of tables, JSON/YAML
+  arrays of objects) now fail with `ConfigParseError` instead of silently becoming empty.
+- **Style**: `Panel::width` is enforced (content/titles truncate with `…`), `Rule` measures wide
+  line characters in display columns, and `Tree` no longer applies a child's `guide_style` to
+  ancestor prefix segments.
+
+### Security
+
+- `signal` (Ctrl-C handler) no longer calls `OnceLock::get` from the handler; it stores the
+  message in atomics and installs the handler via `sigaction`.
+
 ## [0.5.0] - 2026-09-14
 
 ### Added

@@ -11,12 +11,17 @@ pub(crate) fn takes_value(default: &FlagValue) -> bool {
     !matches!(default, FlagValue::Bool(_))
 }
 
-/// Scan the raw argv for `--no-color` / `--color=<when>`.
+/// Scan argv for `--no-color` / `--color=<when>`, honoring the `--` sentinel and flag values.
 ///
 /// Help itself also decides on color, so apply this before flag parsing and subcommand routing.
-fn scan_color_flags(args: &[String]) -> Option<ColorChoice> {
+fn scan_color_flags(args: &[String], flags: &FlagSet) -> Option<ColorChoice> {
     let mut choice = None;
-    for (i, a) in args.iter().enumerate() {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
         if a == "--no-color" {
             choice = Some(ColorChoice::Never);
         } else if let Some(v) = a.strip_prefix("--color=") {
@@ -25,9 +30,67 @@ fn scan_color_flags(args: &[String]) -> Option<ColorChoice> {
             && let Some(v) = args.get(i + 1)
         {
             choice = Some(parse_color_choice(v));
+            i += 1;
+        } else if let Some(rest) = a.strip_prefix("--")
+            && !rest.contains('=')
+            && flags
+                .get_flag(rest)
+                .map(|f| takes_value(&f.default))
+                .unwrap_or(false)
+        {
+            i += 1;
         }
+        i += 1;
     }
     choice
+}
+
+/// Scan argv for `--help`/`-h` and `--version`/`-V`, honoring `--` and flag values.
+fn scan_meta_flags(args: &[String], flags: &FlagSet) -> (bool, bool) {
+    let (mut help, mut version) = (false, false);
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
+        if let Some(rest) = a.strip_prefix("--") {
+            let (name, has_eq) = match rest.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (rest, false),
+            };
+            match name {
+                "help" => help = true,
+                "version" => version = true,
+                _ => {}
+            }
+            let consumes_next = !has_eq
+                && flags
+                    .get_flag(name)
+                    .map(|f| takes_value(&f.default))
+                    .unwrap_or(false);
+            i += if consumes_next { 2 } else { 1 };
+            continue;
+        }
+        if a.starts_with('-') && a.len() > 1 {
+            for c in a[1..].chars() {
+                match c {
+                    'h' => help = true,
+                    'V' => version = true,
+                    _ => {}
+                }
+            }
+            let last = a[1..].chars().last().unwrap();
+            let consumes_next = flags
+                .short_flag(last)
+                .map(|f| takes_value(&f.default))
+                .unwrap_or(false);
+            i += if consumes_next { 2 } else { 1 };
+            continue;
+        }
+        i += 1;
+    }
+    (help, version)
 }
 
 fn parse_color_choice(value: &str) -> ColorChoice {
@@ -143,7 +206,7 @@ impl Command {
             crate::signal::install(msg);
         }
         // `--no-color`/`--color` must take effect before help rendering, so scan the raw argv first.
-        let color = scan_color_flags(&args);
+        let color = scan_color_flags(&args, &self.flags);
         if let Some(choice) = color {
             set_color_choice(choice);
         }
@@ -198,8 +261,10 @@ impl Command {
     ) -> Result<()> {
         command_path.push(self.name.clone());
 
-        // Built-in `help` subcommand: active only when the user has not registered `help` themselves.
-        if !self.has_subcommand_named("help")
+        // Built-in `help` subcommand: active only for commands with subcommands, and only when
+        // the user has not registered `help` themselves.
+        if !self.subcommands.is_empty()
+            && !self.has_subcommand_named("help")
             && let Some(idx) = find_positional_candidate(&args, &self.flags)
             && args[idx] == "help"
         {
@@ -248,8 +313,8 @@ impl Command {
         // Meta flags must be scanned across the whole argv regardless of position so help
         // wins even for `app unknown-sub --help`. Parent local flags before the subcommand are
         // not consumed here either; they are passed through so the leaf handles help/version.
-        let found_help = args.iter().any(|a| a == "--help" || a == "-h");
-        let found_version = args.iter().any(|a| a == "--version" || a == "-V");
+        // Meta flags win across argv regardless of position, but only outside `--` and flag values.
+        let (found_help, found_version) = scan_meta_flags(&args, &self.flags);
         let meta = found_help || found_version;
 
         if let Some((arg_idx, cmd_pos)) = subcommand_pos {

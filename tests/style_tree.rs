@@ -69,3 +69,30 @@ fn multiline_label_indented() {
     assert_eq!(lines[2], "│   line2");
     assert_eq!(lines[3], "└── kid2");
 }
+
+#[test]
+fn child_guide_style_does_not_restyle_ancestor_prefix() {
+    let mid_guide = Style::new().fg(Color::Green);
+    let deep_guide = Style::new().fg(Color::Cyan);
+    let tree = Tree::new("root")
+        .style(Style::new().fg(Color::Yellow))
+        .guide_style(Style::new().fg(Color::Yellow))
+        .child(
+            Tree::new("a")
+                .guide_style(mid_guide.clone())
+                .child(Tree::new("b").child(Tree::new("deep").guide_style(deep_guide.clone()))),
+        )
+        .child(Tree::new("c"));
+    let out = tree.render(true);
+    let mid_seg = mid_guide.apply("│   ", true);
+    let deep_seg = deep_guide.apply("│   ", true);
+    let deep_line = out.lines().find(|l| l.contains("deep")).unwrap();
+    assert!(
+        deep_line.contains(&mid_seg),
+        "expected mid guide prefix: {deep_line:?}"
+    );
+    assert!(
+        !deep_line.contains(&deep_seg),
+        "deep guide restyled ancestor prefix: {deep_line:?}"
+    );
+}

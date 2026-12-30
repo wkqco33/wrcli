@@ -137,7 +137,7 @@ impl Config {
 
     /// Config file format: `"toml"`, `"json"`, `"yaml"` / `"yml"`.
     pub fn set_config_type(mut self, t: &str) -> Self {
-        self.config_type = Some(t.to_owned());
+        self.config_type = Some(t.to_ascii_lowercase());
         self
     }
 
@@ -319,7 +319,8 @@ impl Config {
     ///
     /// Called automatically by the command execution engine for flags the user actually passed.
     pub(crate) fn bind_flag_value(&mut self, key: &str, val: ConfigValue) {
-        self.flag_values.insert(key.to_owned(), val);
+        let key = self.canonical_key(key);
+        self.flag_values.insert(key, val);
     }
 
     // ── Getter ───────────────────────────────────────────────────────────────
@@ -402,7 +403,7 @@ impl Config {
     /// Looks up the value as `i64` (parses a string if needed).
     pub fn get_int(&self, key: &str) -> Option<i64> {
         match self.resolve(key)? {
-            Layer::Env(v) => v.parse().ok(),
+            Layer::Env(v) => v.trim().parse().ok(),
             Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => {
                 v.to_int_coerce()
             }
@@ -417,7 +418,7 @@ impl Config {
     /// Looks up the value as `u64` (negative values are `None`).
     pub fn get_uint(&self, key: &str) -> Option<u64> {
         match self.resolve(key)? {
-            Layer::Env(v) => v.parse().ok(),
+            Layer::Env(v) => v.trim().parse().ok(),
             Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => {
                 v.to_uint_coerce()
             }
@@ -427,11 +428,7 @@ impl Config {
     /// Looks up the value as `bool` (`true/false/1/0/yes/no` accepted).
     pub fn get_bool(&self, key: &str) -> Option<bool> {
         match self.resolve(key)? {
-            Layer::Env(v) => match v.as_str() {
-                "true" | "1" | "yes" => Some(true),
-                "false" | "0" | "no" => Some(false),
-                _ => None,
-            },
+            Layer::Env(v) => crate::config::ConfigValue::String(v).to_bool_coerce(),
             Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => {
                 v.to_bool_coerce()
             }
@@ -441,7 +438,7 @@ impl Config {
     /// Looks up the value as `f64` (parses a string if needed).
     pub fn get_float(&self, key: &str) -> Option<f64> {
         match self.resolve(key)? {
-            Layer::Env(v) => v.parse().ok(),
+            Layer::Env(v) => v.trim().parse().ok(),
             Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => {
                 v.to_float_coerce()
             }
@@ -457,9 +454,17 @@ impl Config {
                     .filter(|s| !s.is_empty())
                     .collect(),
             ),
-            Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => v
-                .as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.to_string_coerce()).collect()),
+            Layer::Explicit(v) | Layer::Flag(v) | Layer::File(v) | Layer::Default(v) => match v {
+                ConfigValue::String(s) => Some(
+                    s.split(',')
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                ),
+                other => other
+                    .as_array()
+                    .map(|arr| arr.iter().filter_map(|v| v.to_string_coerce()).collect()),
+            },
         }
     }
 
@@ -588,6 +593,18 @@ impl Config {
                 .filter_map(|(k, v)| strip(k).map(|k| (k, v.clone())))
                 .collect::<HashMap<_, _>>()
         };
+        let aliases = self
+            .aliases
+            .iter()
+            .filter_map(|(alias, target)| {
+                let stripped = strip(target)?;
+                if stripped == *alias {
+                    None
+                } else {
+                    Some((alias.clone(), stripped))
+                }
+            })
+            .collect();
         Config {
             auto_env: self.auto_env,
             allow_empty_env: self.allow_empty_env,
@@ -604,6 +621,7 @@ impl Config {
                 .iter()
                 .filter_map(|(k, v)| strip(k).map(|k| (k, v.clone())))
                 .collect(),
+            aliases,
             ..Config::default()
         }
     }
@@ -663,25 +681,31 @@ impl Config {
     /// Writes the current config to a file (Viper's `WriteConfigAs`).
     ///
     /// Determines the format from the extension and serializes the nested settings.
+    /// The write is atomic: content goes to a same-directory temp file, which is then
+    /// renamed over the target.
     pub fn write_config_as(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = expand_path(path.as_ref());
+        let content = self.serialize_for(&path)?;
+        write_atomic(&path, &content)
+    }
+
+    /// Writes only if the target file does not exist (Viper's `SafeWriteConfigAs`).
+    ///
+    /// The existence check is atomic (hard-link based), so concurrent writers cannot
+    /// overwrite each other and dangling symlinks are not followed.
+    pub fn safe_write_config_as(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = expand_path(path.as_ref());
+        let content = self.serialize_for(&path)?;
+        write_new_atomic(&path, &content)
+    }
+
+    fn serialize_for(&self, path: &Path) -> Result<String> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_lowercase)
             .ok_or_else(|| WrCliError::UnsupportedConfigFormat(String::new()))?;
-        let content = serialize(&self.all_settings(), &ext, &path.display().to_string())?;
-        std::fs::write(&path, content)?;
-        Ok(())
-    }
-
-    /// Writes only if the target file does not exist (Viper's `SafeWriteConfigAs`).
-    pub fn safe_write_config_as(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = expand_path(path.as_ref());
-        if path.exists() {
-            return Err(WrCliError::ConfigFileExists(path.display().to_string()));
-        }
-        self.write_config_as(path)
+        serialize(&self.all_settings(), &ext, &path.display().to_string())
     }
 
     // ── Deserialization (serde) ───────────────────────────────────────────────
@@ -867,5 +891,63 @@ fn expand_path(path: &Path) -> PathBuf {
             log::warn!("failed to expand path '{}': {}", s, e);
             path.to_path_buf()
         }
+    }
+}
+
+/// Temp file path next to `path`, unique per process.
+fn temp_sibling(path: &Path, tag: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config".to_owned());
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let file = format!(".{name}.{tag}.{}", std::process::id());
+    match dir {
+        Some(d) => d.join(file),
+        None => PathBuf::from(file),
+    }
+}
+
+fn write_temp(path: &Path, content: &str, tag: &str) -> Result<PathBuf> {
+    use std::io::Write as _;
+    let tmp = temp_sibling(path, tag);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_result = (|| -> std::io::Result<()> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()
+    })();
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(tmp)
+}
+
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    let tmp = write_temp(path, content, "tmp")?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+fn write_new_atomic(path: &Path, content: &str) -> Result<()> {
+    let tmp = write_temp(path, content, "new")?;
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(WrCliError::ConfigFileExists(path.display().to_string()))
+        }
+        Err(e) => Err(e.into()),
     }
 }

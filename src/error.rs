@@ -200,6 +200,12 @@ impl fmt::Display for WrCliError {
                 supported.push("json");
                 #[cfg(feature = "yaml-config")]
                 supported.push("yaml");
+                #[cfg(feature = "ini-config")]
+                supported.push("ini");
+                #[cfg(feature = "dotenv-config")]
+                supported.push("dotenv");
+                #[cfg(feature = "properties-config")]
+                supported.push("properties");
                 write!(
                     f,
                     "unsupported config format '{}' (supported: {})",

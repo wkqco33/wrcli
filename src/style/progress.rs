@@ -1,5 +1,6 @@
 use super::{Color, Style, stdout_is_styled, stdout_is_terminal};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Terminal progress bar.
 ///
@@ -21,6 +22,7 @@ pub struct Progress {
     bar_style: Style,
     filled: char,
     empty: char,
+    finished: AtomicBool,
 }
 
 impl Progress {
@@ -33,6 +35,7 @@ impl Progress {
             bar_style: Style::new().fg(Color::Green),
             filled: '#',
             empty: '-',
+            finished: AtomicBool::new(false),
         }
     }
 
@@ -103,20 +106,45 @@ impl Progress {
     /// On a TTY it overwrites the current line (`\r`), while on pipes and CI logs
     /// it prints nothing (clig.dev: no animation on a non-TTY).
     pub fn draw(&self) {
+        if self.finished.load(Ordering::SeqCst) {
+            return;
+        }
         if stdout_is_terminal() {
             print!("\r{}", self.render(stdout_is_styled()));
             let _ = std::io::stdout().flush();
         }
     }
 
-    /// Finishes the progress bar.
+    /// Finishes the progress bar. Repeated calls are ignored.
     ///
     /// On a TTY it completes the current line; on a non-TTY it prints the final state on one line.
     pub fn finish(&self) {
-        if stdout_is_terminal() {
-            println!("\r{}", self.render(stdout_is_styled()));
-        } else {
-            println!("{}", self.render(false));
+        if let Some(out) = self.finish_output(stdout_is_terminal()) {
+            print!("{out}");
         }
+    }
+
+    fn finish_output(&self, is_tty: bool) -> Option<String> {
+        if self.finished.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        Some(if is_tty {
+            format!("\r{}\n", self.render(stdout_is_styled()))
+        } else {
+            format!("{}\n", self.render(false))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_is_idempotent() {
+        let p = Progress::new(10).progress(3).width(10);
+        assert!(p.finish_output(false).is_some());
+        assert!(p.finish_output(false).is_none());
+        assert!(p.finish_output(true).is_none());
     }
 }

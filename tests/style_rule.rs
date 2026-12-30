@@ -33,3 +33,15 @@ fn rule_align_right() {
     let expected = format!("{} Right {}", "─".repeat(11), "─".repeat(2));
     assert_eq!(out, expected);
 }
+
+#[test]
+fn rule_with_wide_line_char_matches_target_width() {
+    let out = Rule::new().line_char('一').width(10).render(false);
+    assert_eq!(wrcli::style::display_width(&out), 10);
+    let out = Rule::new()
+        .line_char('一')
+        .title("X")
+        .width(11)
+        .render(false);
+    assert_eq!(wrcli::style::display_width(&out), 11);
+}

@@ -188,3 +188,110 @@ fn completion_request_intercepts_marker() {
     assert!(out.unwrap().contains(&"serve".to_owned()));
     assert!(cmd.completion_request(vec!["serve".to_owned()]).is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn completion_scripts_escape_single_quotes_in_usage() {
+    let cmd = Command::new("myapp").flag(Flag::new(
+        "x",
+        FlagValue::Bool(false),
+        "don't do [this]: now",
+    ));
+    let zsh = cmd.gen_completion("zsh").unwrap();
+    assert!(
+        zsh.contains("don'\\''t do \\[this\\]\\: now"),
+        "zsh escaping wrong: {zsh}"
+    );
+    let fish = cmd.gen_completion("fish").unwrap();
+    assert!(fish.contains("don\\'t do [this]: now"), "fish: {fish}");
+}
+
+#[test]
+fn complete_after_double_dash_offers_no_flags() {
+    let cmd = Command::new("myapp")
+        .flag(Flag::new("port", FlagValue::Int(0), "port"))
+        .subcommand(Command::new("serve"));
+    let c = cmd.complete(&["serve".to_owned(), "--".to_owned(), "--po".to_owned()]);
+    assert!(!c.iter().any(|s| s == "--port"), "got {c:?}");
+}
+
+#[test]
+fn complete_skips_value_of_short_flag() {
+    let cmd = Command::new("myapp")
+        .flag(Flag::new("config", FlagValue::String(String::new()), "config").short('c'))
+        .subcommand(Command::new("serve").subcommand(Command::new("inner")));
+    let c = cmd.complete(&["-c".to_owned(), "serve".to_owned(), "".to_owned()]);
+    assert!(c.contains(&"serve".to_owned()), "got {c:?}");
+    assert!(
+        !c.contains(&"inner".to_owned()),
+        "descended into short-flag value: {c:?}"
+    );
+}
+
+#[test]
+fn static_completion_scopes_subcommand_flags() {
+    let script = app().gen_completion("bash").unwrap();
+    let root_line = script
+        .lines()
+        .find(|l| l.trim_start().starts_with("\"\") "))
+        .expect("root branch missing");
+    assert!(
+        !root_line.contains("--port"),
+        "root offers child flag: {root_line}"
+    );
+    let serve_line = script
+        .lines()
+        .find(|l| l.trim_start().starts_with("\"serve\") "))
+        .expect("serve branch missing");
+    assert!(
+        serve_line.contains("--port"),
+        "serve branch lacks its flag: {serve_line}"
+    );
+    let fish = app().gen_completion("fish").unwrap();
+    assert!(fish.contains("__fish_seen_subcommand_from serve"));
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_completion_script_runs_and_scopes_flags() {
+    if std::process::Command::new("bash")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let script = app().gen_completion("bash").unwrap();
+    let tmp = std::env::temp_dir().join(format!("wrcli_comp_{}.sh", std::process::id()));
+    std::fs::write(&tmp, &script).unwrap();
+    let run = |words: &[&str], cword: usize| -> String {
+        let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
+        let line = format!(
+            "source '{}'; COMP_WORDS=({}); COMP_CWORD={}; COMPREPLY=(); _myapp; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
+            tmp.display(),
+            quoted.join(" "),
+            cword
+        );
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(line)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "bash failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let root = run(&["myapp", ""], 1);
+    assert!(root.contains("serve"), "root: {root}");
+    assert!(!root.contains("--port"), "root offers child flag: {root}");
+    let serve = run(&["myapp", "serve", ""], 2);
+    assert!(serve.contains("--port"), "serve: {serve}");
+    assert!(
+        !serve.contains("--verbose"),
+        "serve offers root flag: {serve}"
+    );
+    let _ = std::fs::remove_file(&tmp);
+}

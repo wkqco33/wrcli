@@ -300,23 +300,25 @@ impl FlagSet {
 
         match &flag_ref.default {
             FlagValue::Bool(_) => {
-                let v = value_opt
-                    .as_deref()
-                    .map(|s| matches!(s, "true" | "1" | "yes"))
-                    .unwrap_or(true);
+                let v = match value_opt.as_deref() {
+                    None => true,
+                    Some("true" | "1" | "yes") => true,
+                    Some("false" | "0" | "no") => false,
+                    Some(other) => {
+                        return Err(WrCliError::InvalidFlagValue {
+                            flag: flag_ref.name.clone(),
+                            expected: "bool (true/false/1/0/yes/no)",
+                            got: redact(flag_ref, other),
+                        });
+                    }
+                };
                 values.insert(flag_ref.name.clone(), FlagValue::Bool(v));
             }
             FlagValue::StringVec(_) => {
                 let s = value_opt
                     .or_else(|| iter.next())
                     .ok_or_else(|| WrCliError::MissingFlagValue(flag_ref.name.clone()))?;
-                let parts = split_values(s, flag_ref.comma_separated);
-                let entry = values
-                    .entry(flag_ref.name.clone())
-                    .or_insert(FlagValue::StringVec(vec![]));
-                if let FlagValue::StringVec(v) = entry {
-                    v.extend(parts);
-                }
+                push_string_vec(values, flag_ref, s);
                 user_set.insert(flag_ref.name.clone());
                 return Ok(());
             }
@@ -324,23 +326,7 @@ impl FlagSet {
                 let s = value_opt
                     .or_else(|| iter.next())
                     .ok_or_else(|| WrCliError::MissingFlagValue(flag_ref.name.clone()))?;
-                let mut parsed = Vec::new();
-                for part in split_values(s, flag_ref.comma_separated) {
-                    let n = part
-                        .parse::<i64>()
-                        .map_err(|_| WrCliError::InvalidFlagValue {
-                            flag: flag_ref.name.clone(),
-                            expected: "integer",
-                            got: redact(flag_ref, &part),
-                        })?;
-                    parsed.push(n);
-                }
-                let entry = values
-                    .entry(flag_ref.name.clone())
-                    .or_insert(FlagValue::IntVec(vec![]));
-                if let FlagValue::IntVec(v) = entry {
-                    v.extend(parsed);
-                }
+                push_int_vec(values, flag_ref, s)?;
                 user_set.insert(flag_ref.name.clone());
                 return Ok(());
             }
@@ -384,13 +370,32 @@ impl FlagSet {
                 eprintln!("Flag -{} (--{}) is deprecated: {}", c, flag_ref.name, msg);
             }
 
+            let value_arg = |iter: &mut dyn Iterator<Item = String>| {
+                iter.next()
+                    .ok_or_else(|| WrCliError::MissingFlagValue(flag_ref.name.clone()))
+            };
+
             let parsed = match &flag_ref.default {
                 FlagValue::Bool(_) => FlagValue::Bool(true),
+                FlagValue::StringVec(_) | FlagValue::IntVec(_) => {
+                    if !is_last {
+                        return Err(WrCliError::InvalidFlagValue {
+                            flag: format!("-{}", c),
+                            expected: "bool (only the last short flag in a group may take a value)",
+                            got: flag_ref.default.type_name().to_owned(),
+                        });
+                    }
+                    let s = value_arg(iter)?;
+                    match &flag_ref.default {
+                        FlagValue::StringVec(_) => push_string_vec(values, flag_ref, s),
+                        _ => push_int_vec(values, flag_ref, s)?,
+                    }
+                    user_set.insert(flag_name.clone());
+                    continue;
+                }
                 _ => {
                     if is_last {
-                        let s = iter
-                            .next()
-                            .ok_or_else(|| WrCliError::MissingFlagValue(flag_ref.name.clone()))?;
+                        let s = value_arg(iter)?;
                         Self::coerce(flag_ref, &s)?
                     } else {
                         return Err(WrCliError::InvalidFlagValue {
@@ -445,10 +450,42 @@ impl FlagSet {
                     got: redact(flag, s),
                 }),
             },
-            FlagValue::StringVec(_) | FlagValue::IntVec(_) => {
-                // StringVec/IntVec are handled directly in parse_long, so reaching here is a bug
-                Ok(FlagValue::String(s.to_owned()))
-            }
+            FlagValue::StringVec(_) | FlagValue::IntVec(_) => Err(WrCliError::InvalidFlagValue {
+                flag: flag.name.clone(),
+                expected: flag.default.type_name(),
+                got: redact(flag, s),
+            }),
         }
     }
+}
+
+fn push_string_vec(values: &mut HashMap<String, FlagValue>, flag: &Flag, s: String) {
+    let parts = split_values(s, flag.comma_separated);
+    let entry = values
+        .entry(flag.name.clone())
+        .or_insert_with(|| FlagValue::StringVec(vec![]));
+    if let FlagValue::StringVec(v) = entry {
+        v.extend(parts);
+    }
+}
+
+fn push_int_vec(values: &mut HashMap<String, FlagValue>, flag: &Flag, s: String) -> Result<()> {
+    let mut parsed = Vec::new();
+    for part in split_values(s, flag.comma_separated) {
+        let n = part
+            .parse::<i64>()
+            .map_err(|_| WrCliError::InvalidFlagValue {
+                flag: flag.name.clone(),
+                expected: "integer",
+                got: redact(flag, &part),
+            })?;
+        parsed.push(n);
+    }
+    let entry = values
+        .entry(flag.name.clone())
+        .or_insert_with(|| FlagValue::IntVec(vec![]));
+    if let FlagValue::IntVec(v) = entry {
+        v.extend(parsed);
+    }
+    Ok(())
 }

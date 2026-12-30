@@ -41,7 +41,7 @@ fn child_key(prefix: &str, key: &str) -> String {
     }
 }
 
-/// Removes matching quotes from both ends.
+/// Removes matching quotes from both ends and unescapes the inner content.
 #[cfg(any(
     feature = "dotenv-config",
     feature = "properties-config",
@@ -53,10 +53,40 @@ fn unquote(s: &str) -> String {
         && ((bytes[0] == b'"' && bytes[s.len() - 1] == b'"')
             || (bytes[0] == b'\'' && bytes[s.len() - 1] == b'\''));
     if quoted {
-        s[1..s.len() - 1].to_owned()
+        unescape(&s[1..s.len() - 1])
     } else {
         s.to_owned()
     }
+}
+
+#[cfg(any(
+    feature = "dotenv-config",
+    feature = "properties-config",
+    feature = "ini-config"
+))]
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 // ── dotenv ────────────────────────────────────────────────────────────────────
@@ -139,7 +169,7 @@ fn parse_toml(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>>
         source: e.to_string(),
     })?;
     let mut map = HashMap::new();
-    flatten_toml("", &value, &mut map);
+    flatten_toml("", &value, &mut map, path)?;
     Ok(map)
 }
 
@@ -156,16 +186,28 @@ fn toml_scalar(v: &toml::Value) -> Option<ConfigValue> {
 }
 
 #[cfg(feature = "toml-config")]
-fn flatten_toml(prefix: &str, value: &toml::Value, map: &mut HashMap<String, ConfigValue>) {
+fn flatten_toml(
+    prefix: &str,
+    value: &toml::Value,
+    map: &mut HashMap<String, ConfigValue>,
+    path: &str,
+) -> Result<()> {
     match value {
         toml::Value::Table(t) => {
             for (k, v) in t {
                 let key = child_key(prefix, k);
-                flatten_toml(&key, v, map);
+                flatten_toml(&key, v, map, path)?;
             }
         }
         toml::Value::Array(arr) => {
-            let cv: Vec<ConfigValue> = arr.iter().filter_map(toml_scalar).collect();
+            let mut cv = Vec::with_capacity(arr.len());
+            for v in arr {
+                let scalar = toml_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                    path: path.to_owned(),
+                    source: format!("array '{}' must contain only scalar values", prefix),
+                })?;
+                cv.push(scalar);
+            }
             map.insert(prefix.to_owned(), ConfigValue::Array(cv));
         }
         other => {
@@ -174,6 +216,7 @@ fn flatten_toml(prefix: &str, value: &toml::Value, map: &mut HashMap<String, Con
             }
         }
     }
+    Ok(())
 }
 
 // ── JSON ──────────────────────────────────────────────────────────────────────
@@ -186,7 +229,7 @@ fn parse_json(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>>
             source: e.to_string(),
         })?;
     let mut map = HashMap::new();
-    flatten_json("", &value, &mut map);
+    flatten_json("", &value, &mut map, path)?;
     Ok(map)
 }
 
@@ -207,16 +250,28 @@ fn json_scalar(v: &serde_json::Value) -> Option<ConfigValue> {
 }
 
 #[cfg(feature = "json-config")]
-fn flatten_json(prefix: &str, value: &serde_json::Value, map: &mut HashMap<String, ConfigValue>) {
+fn flatten_json(
+    prefix: &str,
+    value: &serde_json::Value,
+    map: &mut HashMap<String, ConfigValue>,
+    path: &str,
+) -> Result<()> {
     match value {
         serde_json::Value::Object(obj) => {
             for (k, v) in obj {
                 let key = child_key(prefix, k);
-                flatten_json(&key, v, map);
+                flatten_json(&key, v, map, path)?;
             }
         }
         serde_json::Value::Array(arr) => {
-            let cv: Vec<ConfigValue> = arr.iter().filter_map(json_scalar).collect();
+            let mut cv = Vec::with_capacity(arr.len());
+            for v in arr {
+                let scalar = json_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                    path: path.to_owned(),
+                    source: format!("array '{}' must contain only scalar values", prefix),
+                })?;
+                cv.push(scalar);
+            }
             map.insert(prefix.to_owned(), ConfigValue::Array(cv));
         }
         serde_json::Value::Null => {}
@@ -226,6 +281,7 @@ fn flatten_json(prefix: &str, value: &serde_json::Value, map: &mut HashMap<Strin
             }
         }
     }
+    Ok(())
 }
 
 // ── YAML ──────────────────────────────────────────────────────────────────────
@@ -238,7 +294,7 @@ fn parse_yaml(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>>
             source: e.to_string(),
         })?;
     let mut map = HashMap::new();
-    flatten_yaml("", &value, &mut map);
+    flatten_yaml("", &value, &mut map, path)?;
     Ok(map)
 }
 
@@ -259,21 +315,33 @@ fn yaml_scalar(v: &noyalib::Value) -> Option<ConfigValue> {
 }
 
 #[cfg(feature = "yaml-config")]
-fn flatten_yaml(prefix: &str, value: &noyalib::Value, map: &mut HashMap<String, ConfigValue>) {
+fn flatten_yaml(
+    prefix: &str,
+    value: &noyalib::Value,
+    map: &mut HashMap<String, ConfigValue>,
+    path: &str,
+) -> Result<()> {
     match value {
         noyalib::Value::Mapping(m) => {
             for (k, v) in m {
                 let key = child_key(prefix, k.as_str());
-                flatten_yaml(&key, v, map);
+                flatten_yaml(&key, v, map, path)?;
             }
         }
         noyalib::Value::Sequence(arr) => {
-            let cv: Vec<ConfigValue> = arr.iter().filter_map(yaml_scalar).collect();
+            let mut cv = Vec::with_capacity(arr.len());
+            for v in arr {
+                let scalar = yaml_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                    path: path.to_owned(),
+                    source: format!("array '{}' must contain only scalar values", prefix),
+                })?;
+                cv.push(scalar);
+            }
             map.insert(prefix.to_owned(), ConfigValue::Array(cv));
         }
         noyalib::Value::Null => {}
         noyalib::Value::Tagged(tagged) => {
-            flatten_yaml(prefix, tagged.value(), map);
+            flatten_yaml(prefix, tagged.value(), map, path)?;
         }
         other => {
             if let Some(cv) = yaml_scalar(other) {
@@ -281,4 +349,5 @@ fn flatten_yaml(prefix: &str, value: &noyalib::Value, map: &mut HashMap<String, 
             }
         }
     }
+    Ok(())
 }

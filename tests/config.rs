@@ -992,3 +992,333 @@ fn context_is_set_reflects_flag_and_config() {
         .unwrap();
     assert_eq!(*out.lock().unwrap(), "true,true,false");
 }
+
+// ── Regression: parsers must not panic on malformed user input ───────────────
+
+#[test]
+fn get_duration_handles_multibyte_units() {
+    let cfg = Config::new()
+        .set_default("micro", "5µs")
+        .set_default("bad", "5é");
+    assert_eq!(cfg.get_duration("micro"), Some(Duration::from_micros(5)));
+    assert_eq!(cfg.get_duration("bad"), None);
+}
+
+#[test]
+fn get_time_rejects_short_offsets() {
+    let cfg = Config::new()
+        .set_default("a", "2020-01-01T00:00:00+")
+        .set_default("b", "2020-01-01T00:00:00+01")
+        .set_default("c", "2020-01-01T00:00:00+01:00");
+    assert_eq!(cfg.get_time("a"), None);
+    assert_eq!(cfg.get_time("b"), None);
+    assert!(cfg.get_time("c").is_some());
+}
+
+// ── Regression: config → flag seeding coerces string/env values ──────────────
+
+#[test]
+fn config_seeds_bool_and_int_flags_from_env_strings() {
+    let _g = EnvGuard::set_many(&[
+        ("WRCLI_TEST_COERCE_DEBUG", "true"),
+        ("WRCLI_TEST_COERCE_PORT", "8080"),
+    ]);
+    let (b, i) = (Arc::new(Mutex::new(false)), Arc::new(Mutex::new(0i64)));
+    let (b2, i2) = (b.clone(), i.clone());
+    Command::new("app")
+        .flag(Flag::new("debug", FlagValue::Bool(false), "debug"))
+        .flag(Flag::new("port", FlagValue::Int(0), "port"))
+        .with_config(
+            Config::new()
+                .set_default("debug", false)
+                .set_default("port", 0i64)
+                .automatic_env()
+                .set_env_prefix("WRCLI_TEST_COERCE"),
+        )
+        .on_run(move |ctx| {
+            *b2.lock().unwrap() = ctx.flags.get_bool("debug").unwrap();
+            *i2.lock().unwrap() = ctx.flags.get_int("port").unwrap();
+        })
+        .execute_with(args(""))
+        .unwrap();
+    assert!(*b.lock().unwrap());
+    assert_eq!(*i.lock().unwrap(), 8080);
+}
+
+#[test]
+fn config_seeds_float_flag_from_integer_value() {
+    let out = Arc::new(Mutex::new(0f64));
+    let out2 = out.clone();
+    Command::new("app")
+        .flag(Flag::new("ratio", FlagValue::Float(0.0), "ratio"))
+        .with_config(Config::new().set_default("ratio", 2i64))
+        .on_run(move |ctx| *out2.lock().unwrap() = ctx.flags.get_float("ratio").unwrap())
+        .execute_with(args(""))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), 2.0);
+}
+
+#[test]
+fn config_seeds_string_vec_flag_from_string() {
+    let out: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let out2 = out.clone();
+    Command::new("app")
+        .flag(Flag::new("tag", FlagValue::StringVec(vec![]), "tags"))
+        .with_config(Config::new().set_default("tag", "a,b"))
+        .on_run(move |ctx| {
+            *out2.lock().unwrap() = ctx.flags.get_string_vec("tag").unwrap_or_default().to_vec();
+        })
+        .execute_with(args(""))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), vec!["a,b"]);
+}
+
+// ── Regression: CLI flag binding uses canonical config keys ──────────────────
+
+#[test]
+fn flag_binding_respects_custom_delimiter() {
+    let val = Arc::new(Mutex::new(0i64));
+    let val2 = val.clone();
+    Command::new("app")
+        .flag(Flag::new("server-port", FlagValue::Int(0), "port"))
+        .with_config(
+            Config::new()
+                .set_key_delimiter('-')
+                .set_default("server-port", 8080i64),
+        )
+        .on_run(move |ctx| *val2.lock().unwrap() = ctx.config.get_int("server.port").unwrap())
+        .execute_with(args("--server-port 3000"))
+        .unwrap();
+    assert_eq!(*val.lock().unwrap(), 3000);
+}
+
+#[test]
+fn flag_binding_resolves_registered_alias() {
+    let val = Arc::new(Mutex::new(0i64));
+    let val2 = val.clone();
+    Command::new("app")
+        .flag(Flag::new("port", FlagValue::Int(0), "port"))
+        .with_config(
+            Config::new()
+                .register_alias("port", "server.port")
+                .set_default("server.port", 8080i64),
+        )
+        .on_run(move |ctx| *val2.lock().unwrap() = ctx.config.get_int("server.port").unwrap())
+        .execute_with(args("--port 3000"))
+        .unwrap();
+    assert_eq!(*val.lock().unwrap(), 3000);
+}
+
+#[cfg(all(unix, feature = "toml-config"))]
+#[test]
+fn safe_write_rejects_dangling_symlink() {
+    let dir = tempdir();
+    let target = dir.path().join("real.toml");
+    let link = dir.path().join("config.toml");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let err = Config::new().safe_write_config_as(&link).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            wrcli::WrCliError::ConfigFileExists(_) | wrcli::WrCliError::Io(_)
+        ),
+        "got {err:?}"
+    );
+    assert!(!target.exists(), "wrote through dangling symlink");
+}
+
+#[cfg(all(
+    feature = "ini-config",
+    feature = "dotenv-config",
+    feature = "properties-config"
+))]
+#[test]
+fn unsupported_config_format_lists_all_text_formats() {
+    let msg = wrcli::WrCliError::UnsupportedConfigFormat("xml".to_owned()).to_string();
+    for fmt in ["ini", "dotenv", "properties"] {
+        assert!(msg.contains(fmt), "missing {fmt} in: {msg}");
+    }
+}
+
+#[test]
+fn env_getters_trim_and_normalize() {
+    let _g = EnvGuard::set_many(&[
+        ("WRCLI_TEST_TRIM_INT", " 42 "),
+        ("WRCLI_TEST_TRIM_FLOAT", " 1.5 "),
+        ("WRCLI_TEST_TRIM_BOOL", " TRUE "),
+    ]);
+    let cfg = Config::new()
+        .set_default("int", 0i64)
+        .set_default("float", 0.0)
+        .set_default("bool", false)
+        .automatic_env()
+        .set_env_prefix("WRCLI_TEST_TRIM");
+    assert_eq!(cfg.get_int("int"), Some(42));
+    assert_eq!(cfg.get_float("float"), Some(1.5));
+    assert_eq!(cfg.get_bool("bool"), Some(true));
+}
+
+#[cfg(feature = "toml-config")]
+#[test]
+fn set_config_type_is_case_insensitive() {
+    use std::io::Write;
+    let dir = tempdir();
+    let mut f = std::fs::File::create(dir.path().join("app.toml")).unwrap();
+    writeln!(f, "port = 1234").unwrap();
+    let mut cfg = Config::new()
+        .set_config_type("TOML")
+        .set_config_name("app")
+        .add_config_path(dir.path());
+    cfg.read_in_config().unwrap();
+    assert_eq!(cfg.get_int("port"), Some(1234));
+}
+
+#[test]
+fn rfc3339_rejects_impossible_dates() {
+    let cfg = Config::new()
+        .set_default("bad", "2020-02-31T00:00:00Z")
+        .set_default("leap", "2020-02-29T00:00:00Z")
+        .set_default("nonleap", "2021-02-29T00:00:00Z");
+    assert_eq!(cfg.get_time("bad"), None);
+    assert!(cfg.get_time("leap").is_some());
+    assert_eq!(cfg.get_time("nonleap"), None);
+}
+
+#[test]
+fn sub_rebases_parent_aliases() {
+    let cfg = Config::new()
+        .register_alias("p", "server.port")
+        .set_default("server.port", 8080i64);
+    let sub = cfg.sub("server");
+    assert_eq!(sub.get_int("p"), Some(8080));
+}
+
+#[cfg(feature = "dotenv-config")]
+#[test]
+fn dotenv_write_roundtrip_escapes_special_values() {
+    let dir = tempdir();
+    let path = dir.path().join("out.env");
+    let cfg = Config::new()
+        .set("greeting", "hello \"world\"\nline2")
+        .set("tags", vec!["a".to_owned(), "b".to_owned()]);
+    cfg.write_config_as(&path).unwrap();
+    let mut loaded = Config::new()
+        .set_config_type("dotenv")
+        .set_config_file(path.clone());
+    loaded.read_in_config().unwrap();
+    assert_eq!(
+        loaded.get_string("greeting").as_deref(),
+        Some("hello \"world\"\nline2")
+    );
+    assert_eq!(
+        loaded.get_string_vec("tags"),
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+}
+
+#[cfg(feature = "properties-config")]
+#[test]
+fn properties_write_roundtrip_nested_and_escaped() {
+    let dir = tempdir();
+    let path = dir.path().join("out.properties");
+    let cfg = Config::new()
+        .set("server.host", "a b")
+        .set("server.note", "line1\nline2\\end");
+    cfg.write_config_as(&path).unwrap();
+    let mut loaded = Config::new()
+        .set_config_type("properties")
+        .set_config_file(path.clone());
+    loaded.read_in_config().unwrap();
+    assert_eq!(loaded.get_string("server.host").as_deref(), Some("a b"));
+    assert_eq!(
+        loaded.get_string("server.note").as_deref(),
+        Some("line1\nline2\\end")
+    );
+}
+
+#[cfg(feature = "ini-config")]
+#[test]
+fn ini_write_roundtrip_nested_sections() {
+    let dir = tempdir();
+    let path = dir.path().join("out.ini");
+    let cfg = Config::new()
+        .set("top", "x")
+        .set("a.b.c", "v")
+        .set("a.b.d", "w");
+    cfg.write_config_as(&path).unwrap();
+    let mut loaded = Config::new()
+        .set_config_type("ini")
+        .set_config_file(path.clone());
+    loaded.read_in_config().unwrap();
+    assert_eq!(loaded.get_string("top").as_deref(), Some("x"));
+    assert_eq!(loaded.get_string("a.b.c").as_deref(), Some("v"));
+    assert_eq!(loaded.get_string("a.b.d").as_deref(), Some("w"));
+}
+
+#[cfg(feature = "json-config")]
+#[test]
+fn json_array_of_objects_is_rejected() {
+    let mut cfg = Config::new().set_config_type("json");
+    let err = cfg
+        .read_config(r#"{"items":[{"name":"a"}]}"#.as_bytes())
+        .unwrap_err();
+    assert!(
+        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        "got {err:?}"
+    );
+}
+
+#[cfg(feature = "toml-config")]
+#[test]
+fn toml_array_of_tables_is_rejected() {
+    let mut cfg = Config::new().set_config_type("toml");
+    let err = cfg
+        .read_config("[[items]]\nname = \"a\"\n".as_bytes())
+        .unwrap_err();
+    assert!(
+        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        "got {err:?}"
+    );
+}
+
+#[cfg(feature = "yaml-config")]
+#[test]
+fn yaml_array_of_objects_is_rejected() {
+    let mut cfg = Config::new().set_config_type("yaml");
+    let err = cfg
+        .read_config("items:\n  - name: a\n".as_bytes())
+        .unwrap_err();
+    assert!(
+        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        "got {err:?}"
+    );
+}
+
+#[cfg(feature = "yaml-config")]
+#[test]
+fn yaml_write_roundtrip() {
+    let dir = tempdir();
+    let path = dir.path().join("out.yaml");
+    let cfg = Config::new()
+        .set("server.host", "127.0.0.1")
+        .set("server.port", 8080i64)
+        .set("debug", true)
+        .set("ratio", 1.5)
+        .set("tags", vec!["a".to_owned(), "b".to_owned()]);
+    cfg.write_config_as(&path).unwrap();
+    let mut loaded = Config::new()
+        .set_config_type("yaml")
+        .set_config_file(path.clone());
+    loaded.read_in_config().unwrap();
+    assert_eq!(
+        loaded.get_string("server.host").as_deref(),
+        Some("127.0.0.1")
+    );
+    assert_eq!(loaded.get_int("server.port"), Some(8080));
+    assert_eq!(loaded.get_bool("debug"), Some(true));
+    assert_eq!(loaded.get_float("ratio"), Some(1.5));
+    assert_eq!(
+        loaded.get_string_vec("tags"),
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+}

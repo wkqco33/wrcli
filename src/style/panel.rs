@@ -1,4 +1,4 @@
-use super::{Align, BoxStyle, Color, Style, display_width, stdout_is_styled};
+use super::{Align, BoxStyle, Color, Style, display_width, stdout_is_styled, truncate_display};
 
 /// A panel that draws borders with Unicode box-drawing characters (with an optional title and subtitle).
 ///
@@ -121,9 +121,7 @@ impl Panel {
         let inner_width = self
             .width
             .unwrap_or_else(|| content_width.max(title_min).max(subtitle_min).max(20))
-            .max(content_width)
-            .max(title_min)
-            .max(subtitle_min);
+            .max(1);
 
         let mut buf = String::new();
         let pad = self.padding;
@@ -137,9 +135,10 @@ impl Panel {
         let v = bs.vertical().to_string();
 
         if let Some(ref title) = self.title {
-            let title_part = format!(" {} ", title);
             let dashes_needed = inner_width + pad * 2;
             let left_dashes = pad + 1;
+            let max_title_w = dashes_needed.saturating_sub(left_dashes + 1);
+            let title_part = truncate_display(&format!(" {} ", title), max_title_w);
             let right_dashes =
                 dashes_needed.saturating_sub(left_dashes + display_width(&title_part));
             buf.push_str(&format!(
@@ -161,6 +160,10 @@ impl Panel {
         buf.push('\n');
 
         let padding_str = " ".repeat(pad);
+        let lines: Vec<String> = lines
+            .iter()
+            .map(|line| truncate_display(line, inner_width))
+            .collect();
         for line in &lines {
             let right_fill = inner_width.saturating_sub(display_width(line));
             let (pad_l, pad_r) = match self.content_align {
@@ -177,10 +180,10 @@ impl Panel {
         }
 
         if let Some(ref subtitle) = self.subtitle {
-            let sub_part = format!(" {} ", subtitle);
             let dashes_needed = inner_width + pad * 2;
-            let sub_w = display_width(&sub_part);
-            let remaining = dashes_needed.saturating_sub(sub_w);
+            let max_sub_w = dashes_needed.saturating_sub(2 * (pad + 1)).max(1);
+            let sub_part = truncate_display(&format!(" {} ", subtitle), max_sub_w);
+            let remaining = dashes_needed.saturating_sub(display_width(&sub_part));
             let (left_dashes, right_dashes) = match self.subtitle_align {
                 Align::Right => {
                     let r = pad + 1;

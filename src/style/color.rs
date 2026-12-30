@@ -123,7 +123,7 @@ impl Color {
             "bright_magenta" | "bright magenta" => Color::BrightMagenta,
             "bright_cyan" | "bright cyan" => Color::BrightCyan,
             "bright_white" | "bright white" => Color::BrightWhite,
-            _ => return parse_numeric(trimmed),
+            _ => return parse_numeric(&normalized),
         };
         Some(color)
     }
@@ -148,7 +148,10 @@ fn parse_numeric(s: &str) -> Option<Color> {
 }
 
 fn parse_hex(hex: &str) -> Option<Color> {
-    let clean: String = hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let clean = hex;
     if clean.len() == 6 {
         let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
         let g = u8::from_str_radix(&clean[2..4], 16).ok()?;

@@ -58,3 +58,15 @@ fn app_no_color_env_is_respected() {
 fn stdin_is_terminal_returns_bool() {
     let _ = stdin_is_terminal();
 }
+
+#[test]
+fn color_from_name_parsing_consistency() {
+    use wrcli::style::Color;
+    assert_eq!(
+        Color::from_name("RGB(255,0,0)"),
+        Color::from_name("rgb(255,0,0)")
+    );
+    assert_eq!(Color::from_name("#12-34-56"), None);
+    assert_eq!(Color::from_name("#12 34 56"), None);
+    assert!(Color::from_name("#FF0000").is_some());
+}

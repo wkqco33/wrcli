@@ -259,15 +259,13 @@ fn flag_bool_explicit_true_via_equals() {
 }
 
 #[test]
-fn flag_bool_unknown_value_defaults_to_false() {
-    let out = Arc::new(Mutex::new(true));
-    let out2 = out.clone();
-    Command::new("app")
+fn flag_bool_unknown_value_is_an_error() {
+    let err = Command::new("app")
         .flag(Flag::new("verbose", FlagValue::Bool(true), "verbose"))
-        .on_run(move |ctx| *out2.lock().unwrap() = ctx.flags.get_bool("verbose").unwrap())
+        .on_run(|_| {})
         .execute_with(args("--verbose=maybe"))
-        .unwrap();
-    assert!(!*out.lock().unwrap());
+        .unwrap_err();
+    assert!(matches!(err, WrCliError::InvalidFlagValue { .. }));
 }
 
 #[test]
@@ -536,6 +534,71 @@ fn comma_separated_int_vec_rejects_invalid_element() {
         .flag(Flag::new("num", FlagValue::IntVec(vec![]), "numbers").comma_separated())
         .on_run(|_| {})
         .execute_with(args("--num 1,x,3"))
+        .unwrap_err();
+    assert!(matches!(err, WrCliError::InvalidFlagValue { .. }));
+}
+
+#[test]
+fn short_flag_sets_string_vec() {
+    let out: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let out2 = out.clone();
+    Command::new("app")
+        .flag(Flag::new("tag", FlagValue::StringVec(vec![]), "tags").short('t'))
+        .on_run(move |ctx| {
+            *out2.lock().unwrap() = ctx.flags.get_string_vec("tag").unwrap_or_default().to_vec();
+        })
+        .execute_with(args("-t a -t b"))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), vec!["a", "b"]);
+}
+
+#[test]
+fn short_flag_comma_separated_int_vec() {
+    let out: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(vec![]));
+    let out2 = out.clone();
+    Command::new("app")
+        .flag(
+            Flag::new("num", FlagValue::IntVec(vec![]), "numbers")
+                .short('n')
+                .comma_separated(),
+        )
+        .on_run(move |ctx| {
+            *out2.lock().unwrap() = ctx.flags.get_int_vec("num").unwrap_or_default().to_vec();
+        })
+        .execute_with(args("-n 1,2,3"))
+        .unwrap();
+    assert_eq!(*out.lock().unwrap(), vec![1, 2, 3]);
+}
+
+#[test]
+fn short_flag_int_vec_rejects_invalid_element() {
+    let err = Command::new("app")
+        .flag(Flag::new("num", FlagValue::IntVec(vec![]), "numbers").short('n'))
+        .on_run(|_| {})
+        .execute_with(args("-n 1,x"))
+        .unwrap_err();
+    assert!(matches!(err, WrCliError::InvalidFlagValue { .. }));
+}
+
+#[test]
+fn bool_flag_rejects_invalid_explicit_value() {
+    let err = Command::new("app")
+        .flag(Flag::new("verbose", FlagValue::Bool(false), "verbose"))
+        .on_run(|_| {})
+        .execute_with(args("--verbose=maybe"))
+        .unwrap_err();
+    assert!(
+        matches!(err, WrCliError::InvalidFlagValue { .. }),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn bool_flag_rejects_empty_explicit_value() {
+    let err = Command::new("app")
+        .flag(Flag::new("verbose", FlagValue::Bool(false), "verbose"))
+        .on_run(|_| {})
+        .execute_with(args("--verbose="))
         .unwrap_err();
     assert!(matches!(err, WrCliError::InvalidFlagValue { .. }));
 }
