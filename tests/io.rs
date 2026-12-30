@@ -38,5 +38,16 @@ fn dash_writer_uses_stdout() {
 #[test]
 fn missing_file_is_an_io_error() {
     let err = open_reader("/definitely/not/here.txt").err().unwrap();
-    assert!(matches!(err, wrcli::WrCliError::Io(_)));
+    assert!(matches!(
+        err,
+        wrcli::WrCliError::Io(_) | wrcli::WrCliError::FileIo { .. }
+    ));
+}
+
+#[test]
+fn missing_file_error_includes_path_and_source() {
+    let err = open_reader("/definitely/not/here.txt").err().unwrap();
+    let msg = err.to_string();
+    assert!(msg.contains("/definitely/not/here.txt"), "msg: {msg}");
+    assert!(std::error::Error::source(&err).is_some());
 }

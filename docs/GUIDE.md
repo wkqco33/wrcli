@@ -1064,6 +1064,14 @@ To return an arbitrary error type from `on_run_e`, use `WrCliError::user(e)`:
 
 ---
 
+## Logging
+
+The library uses the [`log`](https://crates.io/crates/log) facade and never installs a logger. Initialize a logger (for example `env_logger`) in your binary to see diagnostics:
+
+- `debug` / `trace`: subcommand routing, flag parsing, config file search and parsing.
+- `warn`: degraded background states such as config watcher read/reload failures. `ConfigWatcher::last_error()` also returns the last observed error.
+- Errors are returned as `WrCliError` instead of being logged; log them at your application boundary. `WrCliError::source()` exposes the underlying cause for `ConfigParseError`, `FileIo`, `Io`, and `UserError`.
+
 ## Writing Tests
 
 ### Unit Tests — `execute_with()`

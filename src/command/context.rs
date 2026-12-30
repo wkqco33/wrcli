@@ -209,12 +209,15 @@ impl<'a> CommandContext<'a> {
         eprint!("{}", message);
         let _ = std::io::stderr().flush();
         #[cfg(unix)]
-        set_terminal_echo(false);
+        set_terminal_echo(false)?;
         let result = read_line();
         #[cfg(unix)]
-        set_terminal_echo(true);
+        let restore = set_terminal_echo(true);
         eprintln!();
-        result
+        let line = result?;
+        #[cfg(unix)]
+        restore?;
+        Ok(line)
     }
 
     /// If stdin is not a TTY or `--no-input` is set, return an error with guidance.
@@ -251,9 +254,32 @@ fn read_line() -> Result<String> {
     Ok(line)
 }
 
-/// Enable or disable terminal echo (unix).
+/// Enables or disables terminal echo via `stty` (unix), failing loudly when `stty` is unusable.
 #[cfg(unix)]
-fn set_terminal_echo(enable: bool) {
+fn set_terminal_echo(enable: bool) -> Result<()> {
     let arg = if enable { "echo" } else { "-echo" };
-    let _ = std::process::Command::new("stty").arg(arg).status();
+    run_echo_toggle("stty", arg)
+}
+
+#[cfg(unix)]
+fn run_echo_toggle(program: &str, arg: &str) -> Result<()> {
+    let status = std::process::Command::new(program).arg(arg).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(WrCliError::Io(std::io::Error::other(format!(
+            "'{program} {arg}' failed: {status}"
+        ))))
+    }
+}
+
+#[cfg(all(unix, test))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_echo_toggle_is_an_error() {
+        assert!(run_echo_toggle("false", "-echo").is_err());
+        assert!(run_echo_toggle("true", "echo").is_ok());
+    }
 }

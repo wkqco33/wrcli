@@ -80,7 +80,7 @@ fn scan_meta_flags(args: &[String], flags: &FlagSet) -> (bool, bool) {
                     _ => {}
                 }
             }
-            let last = a[1..].chars().last().unwrap();
+            let last = a[1..].chars().last().expect("non-empty short flag token");
             let consumes_next = flags
                 .short_flag(last)
                 .map(|f| takes_value(&f.default))
@@ -179,7 +179,7 @@ fn find_positional_candidate(args: &[String], flags: &FlagSet) -> Option<usize> 
             continue;
         }
         if a.starts_with('-') && a.len() > 1 {
-            let last = a[1..].chars().last().unwrap();
+            let last = a[1..].chars().last().expect("non-empty short flag token");
             let consumes_next = flags
                 .short_flag(last)
                 .map(|f| takes_value(&f.default))
@@ -377,7 +377,6 @@ impl Command {
             && let Some(idx) = candidate
         {
             let name = args[idx].clone();
-            log::warn!("unknown subcommand '{}' for '{}'", name, self.name);
             return Err(self.unknown_subcommand_error(&name, &self.name));
         }
 
@@ -436,7 +435,6 @@ impl Command {
                 );
                 return Ok(());
             }
-            log::warn!("command '{}' has no run handler", self.name);
             return Err(WrCliError::CommandHasNoRunner(self.name.clone()));
         }
 

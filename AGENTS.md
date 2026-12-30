@@ -146,6 +146,15 @@ cargo test -- --test-threads=1        # only to diagnose unrelated global-state 
 
 Narrowed runs do not replace the three required gates.
 
+## Logging
+
+- Use the `log` crate facade (`debug`/`trace` for routing, parsing, config discovery; `warn` only
+  for degraded background states such as watcher read/reload failures). Never log at `error` from
+  the library, and never install a logger here.
+- Libraries return `WrCliError`; do not both log and return the same error. Binaries log/print at
+  the boundary (`execute_or_exit`).
+- Never log secret or sensitive flag/config values (sensitive flag values are redacted in errors).
+
 ## Rules
 
 - **Builder pattern**: methods consume `self` and return `Self` (`Command::new("x").flag(...).on_run(...)`).

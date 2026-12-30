@@ -279,19 +279,16 @@ impl FlagSet {
         let values = &mut self.values;
         let user_set = &mut self.user_set;
 
-        let flag_ref = flags.get(name).ok_or_else(|| {
-            log::warn!("unknown long flag '--{}' for '{}'", name, self.command_name);
-            WrCliError::UnknownFlag {
-                flag: format!("--{}", name),
-                command: self.command_name.clone(),
-                suggestions: crate::suggest::closest(
-                    name,
-                    flags
-                        .values()
-                        .filter(|f| !f.hidden)
-                        .map(|f| f.name.as_str()),
-                ),
-            }
+        let flag_ref = flags.get(name).ok_or_else(|| WrCliError::UnknownFlag {
+            flag: format!("--{}", name),
+            command: self.command_name.clone(),
+            suggestions: crate::suggest::closest(
+                name,
+                flags
+                    .values()
+                    .filter(|f| !f.hidden)
+                    .map(|f| f.name.as_str()),
+            ),
         })?;
 
         if let Some(msg) = &flag_ref.deprecated {
@@ -356,15 +353,14 @@ impl FlagSet {
         while let Some(c) = chars.next() {
             let is_last = chars.peek().is_none();
 
-            let flag_name = short_map.get(&c).ok_or_else(|| {
-                log::warn!("unknown short flag '-{}' for '{}'", c, self.command_name);
-                WrCliError::UnknownFlag {
-                    flag: format!("-{}", c),
-                    command: self.command_name.clone(),
-                    suggestions: Vec::new(),
-                }
+            let flag_name = short_map.get(&c).ok_or_else(|| WrCliError::UnknownFlag {
+                flag: format!("-{}", c),
+                command: self.command_name.clone(),
+                suggestions: Vec::new(),
             })?;
-            let flag_ref = flags.get(flag_name.as_str()).unwrap();
+            let flag_ref = flags
+                .get(flag_name.as_str())
+                .expect("short flag maps to a registered flag");
 
             if let Some(msg) = &flag_ref.deprecated {
                 eprintln!("Flag -{} (--{}) is deprecated: {}", c, flag_ref.name, msg);

@@ -106,7 +106,7 @@ fn escape_text(s: &str) -> String {
 fn to_json(values: &SettingsMap, path: &str) -> Result<String> {
     serde_json::to_string_pretty(&json_value(values)).map_err(|e| WrCliError::ConfigParseError {
         path: path.to_owned(),
-        source: e.to_string(),
+        source: Box::new(e),
     })
 }
 
@@ -145,7 +145,7 @@ fn to_toml(values: &SettingsMap, path: &str) -> Result<String> {
     let table = toml::Value::Table(toml_table(values));
     toml::to_string_pretty(&table).map_err(|e| WrCliError::ConfigParseError {
         path: path.to_owned(),
-        source: e.to_string(),
+        source: Box::new(e),
     })
 }
 

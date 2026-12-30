@@ -166,7 +166,7 @@ fn parse_ini(content: &str) -> HashMap<String, ConfigValue> {
 fn parse_toml(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>> {
     let value: toml::Value = toml::from_str(content).map_err(|e| WrCliError::ConfigParseError {
         path: path.to_owned(),
-        source: e.to_string(),
+        source: Box::new(e),
     })?;
     let mut map = HashMap::new();
     flatten_toml("", &value, &mut map, path)?;
@@ -202,9 +202,9 @@ fn flatten_toml(
         toml::Value::Array(arr) => {
             let mut cv = Vec::with_capacity(arr.len());
             for v in arr {
-                let scalar = toml_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                let scalar = toml_scalar(v).ok_or_else(|| WrCliError::ConfigArrayNotScalar {
                     path: path.to_owned(),
-                    source: format!("array '{}' must contain only scalar values", prefix),
+                    key: prefix.to_owned(),
                 })?;
                 cv.push(scalar);
             }
@@ -226,7 +226,7 @@ fn parse_json(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>>
     let value: serde_json::Value =
         serde_json::from_str(content).map_err(|e| WrCliError::ConfigParseError {
             path: path.to_owned(),
-            source: e.to_string(),
+            source: Box::new(e),
         })?;
     let mut map = HashMap::new();
     flatten_json("", &value, &mut map, path)?;
@@ -266,9 +266,9 @@ fn flatten_json(
         serde_json::Value::Array(arr) => {
             let mut cv = Vec::with_capacity(arr.len());
             for v in arr {
-                let scalar = json_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                let scalar = json_scalar(v).ok_or_else(|| WrCliError::ConfigArrayNotScalar {
                     path: path.to_owned(),
-                    source: format!("array '{}' must contain only scalar values", prefix),
+                    key: prefix.to_owned(),
                 })?;
                 cv.push(scalar);
             }
@@ -291,7 +291,7 @@ fn parse_yaml(content: &str, path: &str) -> Result<HashMap<String, ConfigValue>>
     let value: noyalib::Value =
         noyalib::from_str(content).map_err(|e| WrCliError::ConfigParseError {
             path: path.to_owned(),
-            source: e.to_string(),
+            source: Box::new(e),
         })?;
     let mut map = HashMap::new();
     flatten_yaml("", &value, &mut map, path)?;
@@ -331,9 +331,9 @@ fn flatten_yaml(
         noyalib::Value::Sequence(arr) => {
             let mut cv = Vec::with_capacity(arr.len());
             for v in arr {
-                let scalar = yaml_scalar(v).ok_or_else(|| WrCliError::ConfigParseError {
+                let scalar = yaml_scalar(v).ok_or_else(|| WrCliError::ConfigArrayNotScalar {
                     path: path.to_owned(),
-                    source: format!("array '{}' must contain only scalar values", prefix),
+                    key: prefix.to_owned(),
                 })?;
                 cv.push(scalar);
             }

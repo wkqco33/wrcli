@@ -88,8 +88,20 @@ pub enum ColorChoice {
     Never,
 }
 
-static COLOR_CHOICE: AtomicU8 = AtomicU8::new(0);
-static NO_COLOR_ENV: RwLock<Option<String>> = RwLock::new(None);
+/// Process-global color state.
+///
+/// `wrcli` keeps color policy process-wide (the CLI override is set once from argv and
+/// applies to all output the process produces). Prefer [`with_color_override`] for scoped
+/// changes and the pure [`ColorEnv`]/[`should_use_color`] pair in embedding code.
+struct ColorState {
+    choice: AtomicU8,
+    no_color_env: RwLock<Option<String>>,
+}
+
+static COLOR_STATE: ColorState = ColorState {
+    choice: AtomicU8::new(0),
+    no_color_env: RwLock::new(None),
+};
 
 /// Sets the global color override. `--no-color` / `--color=<when>` use this value.
 pub fn set_color_choice(choice: ColorChoice) {
@@ -98,7 +110,7 @@ pub fn set_color_choice(choice: ColorChoice) {
         ColorChoice::Always => 1,
         ColorChoice::Never => 2,
     };
-    COLOR_CHOICE.store(raw, Ordering::Relaxed);
+    COLOR_STATE.choice.store(raw, Ordering::Relaxed);
 }
 
 /// Resets the global color override to [`ColorChoice::Auto`].
@@ -108,20 +120,40 @@ pub fn reset_color_choice() {
 
 /// The current global color override.
 pub fn color_choice() -> ColorChoice {
-    match COLOR_CHOICE.load(Ordering::Relaxed) {
+    match COLOR_STATE.choice.load(Ordering::Relaxed) {
         1 => ColorChoice::Always,
         2 => ColorChoice::Never,
         _ => ColorChoice::Auto,
     }
 }
 
+/// Runs `f` with a scoped color override, restoring the previous choice afterwards
+/// (also when `f` panics).
+pub fn with_color_override<T>(choice: ColorChoice, f: impl FnOnce() -> T) -> T {
+    struct Restore(ColorChoice);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_color_choice(self.0);
+        }
+    }
+    let _guard = Restore(color_choice());
+    set_color_choice(choice);
+    f()
+}
+
 /// Registers the name of the app-specific color-disabling environment variable (e.g. `Some("MYAPP_NO_COLOR")`).
 pub fn set_no_color_env(name: Option<&str>) {
-    *NO_COLOR_ENV.write().unwrap() = name.map(str::to_owned);
+    *COLOR_STATE
+        .no_color_env
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = name.map(str::to_owned);
 }
 
 fn app_no_color_set() -> bool {
-    let guard = NO_COLOR_ENV.read().unwrap();
+    let guard = COLOR_STATE
+        .no_color_env
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     guard
         .as_deref()
         .and_then(std::env::var_os)

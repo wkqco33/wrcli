@@ -321,7 +321,7 @@ impl Command {
                 continue;
             }
             if tok.starts_with('-') && tok.len() > 1 {
-                let last = tok[1..].chars().last().unwrap();
+                let last = tok[1..].chars().last().expect("non-empty short flag token");
                 let consumes_next = cmd
                     .flags
                     .short_flag(last)

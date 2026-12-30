@@ -1113,6 +1113,15 @@ fn main() {
 
 ---
 
+## 로깅
+
+라이브러리는 [`log`](https://crates.io/crates/log) 파사드를 사용하며 로거를 직접 초기화하지 않는다.
+바이너리에서 로거(예: `env_logger`)를 초기화하면 다음 진단을 볼 수 있다.
+
+- `debug` / `trace`: 서브커맨드 라우팅, 플래그 파싱, 설정 파일 탐색·파싱.
+- `warn`: 설정 watcher 읽기/리로드 실패 같은 성능 저하 상태. `ConfigWatcher::last_error()`로도 마지막 오류를 확인할 수 있다.
+- 에러는 로그 대신 `WrCliError`로 반환하므로 애플리케이션 경계에서 로깅한다. `WrCliError::source()`는 `ConfigParseError`, `FileIo`, `Io`, `UserError`의 근본 원인을 노출한다.
+
 ## 테스트 작성
 
 ### 단위 테스트 — `execute_with()`

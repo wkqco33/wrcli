@@ -46,6 +46,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   line characters in display columns, and `Tree` no longer applies a child's `guide_style` to
   ancestor prefix segments.
 
+### Changed
+
+- Error model: `ConfigParseError` now carries a boxed cause exposed via `Error::source()`,
+  filesystem failures report the path through `WrCliError::FileIo`, and non-scalar config
+  arrays return `ConfigArrayNotScalar`.
+- `ConfigWatcher::last_error()` exposes the latest watcher read/reload error (also logged at
+  `warn` on transitions); dropping the watcher stops promptly regardless of the poll interval.
+- `prompt_password` fails when terminal echo cannot be disabled/restored (`stty` failure).
+- `style::with_color_override` provides a scoped color override; color state is encapsulated in
+  one documented process-global state.
+- Removed log-and-return warnings for expected user input errors (unknown flags/subcommands);
+  documented the `log` usage policy in the guide.
+- Split `config/store.rs` into read/subtree/watch/write modules.
+
 ### Security
 
 - `signal` (Ctrl-C handler) no longer calls `OnceLock::get` from the handler; it stores the

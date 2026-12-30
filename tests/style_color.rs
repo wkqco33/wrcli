@@ -70,3 +70,16 @@ fn color_from_name_parsing_consistency() {
     assert_eq!(Color::from_name("#12 34 56"), None);
     assert!(Color::from_name("#FF0000").is_some());
 }
+
+#[test]
+fn with_color_override_restores_previous_choice() {
+    reset_color_choice();
+    let inside = wrcli::style::with_color_override(ColorChoice::Never, wrcli::style::color_choice);
+    assert_eq!(inside, ColorChoice::Never);
+    assert_eq!(wrcli::style::color_choice(), ColorChoice::Auto);
+    let panicked = std::panic::catch_unwind(|| {
+        wrcli::style::with_color_override(ColorChoice::Always, || panic!("boom"));
+    });
+    assert!(panicked.is_err());
+    assert_eq!(wrcli::style::color_choice(), ColorChoice::Auto);
+}

@@ -43,6 +43,20 @@
 - **스타일**: `Panel::width` 강제(본문·제목 `…`로 절단), `Rule`이 전각 선 문자를 표시 열로
   계산, `Tree`가 자식 `guide_style`로 조상 접두부를 다시 칠하지 않도록 수정.
 
+### Changed
+
+- 에러 모델: `ConfigParseError`가 boxed 원인을 담아 `Error::source()`로 노출하고,
+  파일 시스템 오류는 `WrCliError::FileIo`로 경로를 포함하며, 스칼라가 아닌 설정 배열은
+  `ConfigArrayNotScalar`를 반환한다.
+- `ConfigWatcher::last_error()`가 최근 읽기/리로드 오류를 노출(상태 변화 시 `warn` 로그);
+  watcher를 drop하면 폴링 간격과 무관하게 즉시 중지한다.
+- 터미널 echo를 끄거나 복구하지 못하면(`stty` 실패) `prompt_password`가 오류를 반환한다.
+- `style::with_color_override`로 스코프드 색상 오버라이드 제공; 색상 상태를 문서화된 단일
+  프로세스 전역 상태로 캡슐화.
+- 정상 사용자 입력 오류(미지 플래그/서브커맨드)의 log-and-return 경고 제거 및 `log` 사용
+  규칙을 가이드에 문서화.
+- `config/store.rs`를 read/subtree/watch/write 모듈로 분리.
+
 ### Security
 
 - `signal`(Ctrl-C 핸들러)이 핸들러 내부에서 `OnceLock::get`을 호출하지 않도록 수정;

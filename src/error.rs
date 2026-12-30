@@ -36,7 +36,7 @@ pub enum WrCliError {
     },
     ConfigParseError {
         path: String,
-        source: String,
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
     UnsupportedConfigFormat(String),
 
@@ -88,6 +88,18 @@ pub enum WrCliError {
     ConfirmationFailed {
         /// The required confirmation text.
         expected: String,
+    },
+
+    /// A filesystem operation failed, with the path that caused it.
+    FileIo {
+        path: String,
+        source: std::io::Error,
+    },
+
+    /// A config array contained an element that is not a scalar value.
+    ConfigArrayNotScalar {
+        path: String,
+        key: String,
     },
 }
 
@@ -273,6 +285,16 @@ impl fmt::Display for WrCliError {
             WrCliError::ConfirmationFailed { expected } => {
                 write!(f, "confirmation failed: expected \"{}\"", expected)
             }
+            WrCliError::FileIo { path, source } => {
+                write!(f, "io error for '{}': {}", path, source)
+            }
+            WrCliError::ConfigArrayNotScalar { path, key } => {
+                write!(
+                    f,
+                    "failed to parse config '{}': array '{}' must contain only scalar values",
+                    path, key
+                )
+            }
         }
     }
 }
@@ -310,6 +332,8 @@ impl std::error::Error for WrCliError {
         match self {
             WrCliError::UserError(e) => Some(e.as_ref()),
             WrCliError::Io(e) => Some(e),
+            WrCliError::FileIo { source, .. } => Some(source),
+            WrCliError::ConfigParseError { source, .. } => Some(source.as_ref()),
             _ => None,
         }
     }
@@ -327,16 +351,6 @@ impl From<std::io::Error> for WrCliError {
 impl serde::de::Error for WrCliError {
     fn custom<T: fmt::Display>(msg: T) -> Self {
         WrCliError::ConfigDeserializeError(msg.to_string())
-    }
-}
-
-#[cfg(feature = "yaml-config")]
-impl From<noyalib::Error> for WrCliError {
-    fn from(e: noyalib::Error) -> Self {
-        WrCliError::ConfigParseError {
-            path: String::new(),
-            source: e.to_string(),
-        }
     }
 }
 

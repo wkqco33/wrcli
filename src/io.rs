@@ -26,7 +26,9 @@ pub fn open_reader(path: &str) -> Result<Box<dyn Read>> {
     if path == "-" {
         Ok(Box::new(std::io::stdin()))
     } else {
-        Ok(Box::new(std::fs::File::open(path)?))
+        std::fs::File::open(path)
+            .map(|f| Box::new(f) as Box<dyn Read>)
+            .map_err(|e| file_io(path, e))
     }
 }
 
@@ -35,7 +37,16 @@ pub fn open_writer(path: &str) -> Result<Box<dyn Write>> {
     if path == "-" {
         Ok(Box::new(std::io::stdout()))
     } else {
-        Ok(Box::new(std::fs::File::create(path)?))
+        std::fs::File::create(path)
+            .map(|f| Box::new(f) as Box<dyn Write>)
+            .map_err(|e| file_io(path, e))
+    }
+}
+
+fn file_io(path: &str, source: std::io::Error) -> crate::error::WrCliError {
+    crate::error::WrCliError::FileIo {
+        path: path.to_owned(),
+        source,
     }
 }
 

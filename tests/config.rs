@@ -1263,7 +1263,7 @@ fn json_array_of_objects_is_rejected() {
         .read_config(r#"{"items":[{"name":"a"}]}"#.as_bytes())
         .unwrap_err();
     assert!(
-        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        matches!(err, wrcli::WrCliError::ConfigArrayNotScalar { .. }),
         "got {err:?}"
     );
 }
@@ -1276,7 +1276,7 @@ fn toml_array_of_tables_is_rejected() {
         .read_config("[[items]]\nname = \"a\"\n".as_bytes())
         .unwrap_err();
     assert!(
-        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        matches!(err, wrcli::WrCliError::ConfigArrayNotScalar { .. }),
         "got {err:?}"
     );
 }
@@ -1289,7 +1289,7 @@ fn yaml_array_of_objects_is_rejected() {
         .read_config("items:\n  - name: a\n".as_bytes())
         .unwrap_err();
     assert!(
-        matches!(err, wrcli::WrCliError::ConfigParseError { .. }),
+        matches!(err, wrcli::WrCliError::ConfigArrayNotScalar { .. }),
         "got {err:?}"
     );
 }
@@ -1321,4 +1321,73 @@ fn yaml_write_roundtrip() {
         loaded.get_string_vec("tags"),
         Some(vec!["a".to_owned(), "b".to_owned()])
     );
+}
+
+#[cfg(feature = "toml-config")]
+#[test]
+fn watch_config_records_reload_error_and_recovers() {
+    let dir = tempdir();
+    let path = dir.path().join("watch_err.toml");
+    std::fs::write(&path, "port = 1\n").unwrap();
+    let mut cfg = Config::new()
+        .set_config_file(&path)
+        .set_watch_interval(Duration::from_millis(10));
+    cfg.read_in_config().unwrap();
+    let hits = Arc::new(Mutex::new(0usize));
+    let hits2 = hits.clone();
+    let mut cfg = cfg.on_config_change(move |_| *hits2.lock().unwrap() += 1);
+    let watcher = cfg.watch_config().unwrap();
+
+    std::fs::write(&path, "port = \n").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while watcher.last_error().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let err = watcher.last_error().expect("reload error not recorded");
+    assert!(err.contains("watch_err.toml"), "error lacks path: {err}");
+
+    std::fs::write(&path, "port = 3\n").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while (watcher.last_error().is_some() || *hits.lock().unwrap() == 0)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(watcher.last_error().is_none(), "error not cleared");
+    assert!(
+        *hits.lock().unwrap() >= 1,
+        "callback did not fire after fix"
+    );
+}
+
+#[cfg(feature = "toml-config")]
+#[test]
+fn dropping_watcher_stops_quickly_even_with_long_interval() {
+    let dir = tempdir();
+    let path = dir.path().join("watch_stop.toml");
+    std::fs::write(&path, "port = 1\n").unwrap();
+    let mut cfg = Config::new()
+        .set_config_file(&path)
+        .set_watch_interval(Duration::from_secs(5));
+    cfg.read_in_config().unwrap();
+    let mut cfg = cfg.on_config_change(|_| {});
+    let watcher = cfg.watch_config().unwrap();
+    let start = std::time::Instant::now();
+    drop(watcher);
+    assert!(
+        start.elapsed() < Duration::from_millis(500),
+        "stop took {:?}",
+        start.elapsed()
+    );
+}
+
+#[cfg(feature = "toml-config")]
+#[test]
+fn config_parse_error_exposes_path_and_source() {
+    use std::error::Error;
+    let mut cfg = Config::new().set_config_type("toml");
+    let err = cfg.read_config("port = \n".as_bytes()).unwrap_err();
+    assert!(matches!(err, wrcli::WrCliError::ConfigParseError { .. }));
+    assert!(err.to_string().contains("<reader>"), "{err}");
+    assert!(err.source().is_some(), "parse error lost its cause");
 }
