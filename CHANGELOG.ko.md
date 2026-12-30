@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 ### Added
 
 - **설정**: `write_config_as`가 YAML 출력을 지원합니다.
