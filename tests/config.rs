@@ -1391,3 +1391,18 @@ fn config_parse_error_exposes_path_and_source() {
     assert!(err.to_string().contains("<reader>"), "{err}");
     assert!(err.source().is_some(), "parse error lost its cause");
 }
+
+#[cfg(feature = "serde")]
+#[test]
+fn deserialize_error_exposes_source() {
+    use std::error::Error;
+    #[allow(dead_code)]
+    #[derive(Debug, serde::Deserialize)]
+    struct App {
+        port: i64,
+    }
+    let cfg = Config::new().set_default("port", "not-a-number");
+    let err = cfg.unmarshal::<App>().unwrap_err();
+    assert!(matches!(err, wrcli::WrCliError::ConfigDeserializeError(_)));
+    assert!(err.source().is_some(), "deserialize error lost its cause");
+}

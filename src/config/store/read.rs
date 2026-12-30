@@ -199,7 +199,7 @@ impl Config {
         }
         let settings = build_settings(self.subtree(key));
         if settings.is_empty() {
-            return Err(WrCliError::ConfigDeserializeError(format!(
+            return Err(WrCliError::deserialize_message(format!(
                 "key '{}' not found",
                 key
             )));

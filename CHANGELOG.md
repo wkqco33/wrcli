@@ -58,7 +58,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   one documented process-global state.
 - Removed log-and-return warnings for expected user input errors (unknown flags/subcommands);
   documented the `log` usage policy in the guide.
-- Split `config/store.rs` into read/subtree/watch/write modules.
+- Split `config/store.rs` into read/subtree/watch/write modules and moved dispatch
+  argv-scanning helpers into `command/scan.rs`.
+- `config::ConfigDeserializeError` carries a boxed cause (`Error::source()`).
+- `style::pager::page_with_timeout` bounds how long a pager may run after receiving the text.
 
 ### Security
 

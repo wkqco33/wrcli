@@ -489,6 +489,8 @@ assert!(!stdout_is_styled());
 
 ```rust
 wrcli::style::pager::page(&long_text)?;
+// 본문 전달 후 페이저 종료 대기 시간 제한
+wrcli::style::pager::page_with_timeout(&long_text, Some(std::time::Duration::from_secs(60)))?;
 ```
 
 `Progress::draw()` / `Progress::finish()`도 비TTY에서는 애니메이션(`\r`)을 쓰지 않고

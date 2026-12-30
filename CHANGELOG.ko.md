@@ -55,7 +55,10 @@
   프로세스 전역 상태로 캡슐화.
 - 정상 사용자 입력 오류(미지 플래그/서브커맨드)의 log-and-return 경고 제거 및 `log` 사용
   규칙을 가이드에 문서화.
-- `config/store.rs`를 read/subtree/watch/write 모듈로 분리.
+- `config/store.rs`를 read/subtree/watch/write 모듈로 분리하고, dispatch의 argv 스캔 헬퍼를
+  `command/scan.rs`로 이동.
+- `config::ConfigDeserializeError`가 boxed 원인을 담아 `Error::source()`로 노출.
+- `style::pager::page_with_timeout`으로 본문 전달 후 페이저 실행 시간을 제한.
 
 ### Security
 

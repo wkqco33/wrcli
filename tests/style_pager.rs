@@ -17,3 +17,12 @@ fn page_ignores_pager_env_when_not_a_tty() {
     let _env = EnvGuard::set("PAGER", "definitely-not-a-real-pager-xyz");
     pager::page("still fine\n").unwrap();
 }
+
+#[test]
+fn page_with_timeout_falls_back_on_non_tty() {
+    pager::page_with_timeout(
+        "pager timeout fallback\n",
+        Some(std::time::Duration::from_millis(50)),
+    )
+    .unwrap();
+}

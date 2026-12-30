@@ -7,20 +7,33 @@
 
 use crate::error::Result;
 use std::io::Write;
+use std::process::ExitStatus;
+use std::time::{Duration, Instant};
 
 const DEFAULT_PAGER: &str = "less -FIRX";
+/// Wait polling slice while a pager is running.
+const WAIT_POLL_SLICE: Duration = Duration::from_millis(5);
 
 /// If stdout is a TTY, uses `PAGER` (default `less -FIRX`); otherwise prints as is.
 ///
 /// An empty or whitespace-only `PAGER` falls back to the default. If launching the pager
 /// fails (or the pager exits non-zero without reading), silently falls back to plain output.
 pub fn page(text: &str) -> Result<()> {
+    page_with_timeout(text, None)
+}
+
+/// Like [`page`], but kills the pager when it does not exit within `timeout` after the text
+/// has been handed over to its stdin. A timeout never re-prints the text.
+///
+/// Note: the timeout covers waiting for the pager to exit; it does not bound writing a very
+/// large body into a pager that never reads its stdin.
+pub fn page_with_timeout(text: &str, timeout: Option<Duration>) -> Result<()> {
     if !super::stdout_is_terminal() {
         print!("{}", text);
         return Ok(());
     }
     let pager = resolve_pager(std::env::var("PAGER").ok());
-    if matches!(run_pager(&pager, text), PagerOutcome::Failed) {
+    if matches!(run_pager(&pager, text, timeout), PagerOutcome::Failed) {
         print!("{}", text);
     }
     Ok(())
@@ -39,7 +52,8 @@ fn resolve_pager(var: Option<String>) -> String {
 enum PagerOutcome {
     /// The pager consumed the text and exited successfully.
     Displayed,
-    /// The pager closed stdin early (e.g. the user quit with `q`); do not re-dump the text.
+    /// The pager closed stdin early (e.g. the user quit with `q`) or was killed on timeout;
+    /// do not re-dump the text.
     ClosedEarly,
     /// The pager could not be launched or exited with an error; caller falls back to plain output.
     Failed,
@@ -48,7 +62,7 @@ enum PagerOutcome {
 /// Spawns a pager process and feeds it the text.
 ///
 /// Runs via `sh -c`, so values containing arguments like `PAGER="less -R"` also work.
-fn run_pager(pager: &str, text: &str) -> PagerOutcome {
+fn run_pager(pager: &str, text: &str, timeout: Option<Duration>) -> PagerOutcome {
     let spawned = std::process::Command::new("sh")
         .arg("-c")
         .arg(pager)
@@ -64,9 +78,42 @@ fn run_pager(pager: &str, text: &str) -> PagerOutcome {
         return PagerOutcome::ClosedEarly;
     }
     drop(child.stdin.take());
-    match child.wait() {
-        Ok(status) if status.success() => PagerOutcome::Displayed,
-        _ => PagerOutcome::Failed,
+    match wait_with_timeout(&mut child, timeout) {
+        WaitOutcome::Exited(status) if status.success() => PagerOutcome::Displayed,
+        WaitOutcome::Exited(_) | WaitOutcome::Error => PagerOutcome::Failed,
+        WaitOutcome::TimedOut => {
+            let _ = child.kill();
+            let _ = child.wait();
+            log::debug!("pager timed out and was terminated");
+            PagerOutcome::ClosedEarly
+        }
+    }
+}
+
+enum WaitOutcome {
+    Exited(ExitStatus),
+    TimedOut,
+    Error,
+}
+
+fn wait_with_timeout(child: &mut std::process::Child, timeout: Option<Duration>) -> WaitOutcome {
+    let Some(timeout) = timeout else {
+        return match child.wait() {
+            Ok(status) => WaitOutcome::Exited(status),
+            Err(_) => WaitOutcome::Error,
+        };
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return WaitOutcome::Exited(status),
+            Ok(None) => {}
+            Err(_) => return WaitOutcome::Error,
+        }
+        if Instant::now() >= deadline {
+            return WaitOutcome::TimedOut;
+        }
+        std::thread::sleep(WAIT_POLL_SLICE);
     }
 }
 
@@ -84,14 +131,26 @@ mod tests {
 
     #[test]
     fn failing_pager_is_reported_as_failed() {
-        assert_eq!(run_pager("exit 1", "hello"), PagerOutcome::Failed);
+        assert_eq!(run_pager("exit 1", "hello", None), PagerOutcome::Failed);
     }
 
     #[test]
     fn successful_pager_is_reported_as_displayed() {
         assert_eq!(
-            run_pager("cat >/dev/null", "hello"),
+            run_pager("cat >/dev/null", "hello", None),
             PagerOutcome::Displayed
+        );
+    }
+
+    #[test]
+    fn timeout_kills_a_hanging_pager() {
+        let start = Instant::now();
+        let outcome = run_pager("sleep 5", "hello", Some(Duration::from_millis(80)));
+        assert_eq!(outcome, PagerOutcome::ClosedEarly);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "timeout did not bound wait: {:?}",
+            start.elapsed()
         );
     }
 }

@@ -471,6 +471,8 @@ Passing long output to `style::pager::page(&text)` sends it to `PAGER` (default 
 
 ```rust
 wrcli::style::pager::page(&long_text)?;
+// or bound how long the pager may run after receiving the text
+wrcli::style::pager::page_with_timeout(&long_text, Some(std::time::Duration::from_secs(60)))?;
 ```
 
 `Progress::draw()` / `Progress::finish()` also do not use animation (`\r`) on non-TTY output and print only the final state on a single line.

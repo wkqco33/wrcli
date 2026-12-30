@@ -68,8 +68,8 @@ impl<'de, 'a> Deserializer<'de> for ConfigDeserializer<'a> {
             Node::Value(ConfigValue::String(variant)) => {
                 visitor.visit_enum(UnitEnumAccess { variant })
             }
-            _ => Err(WrCliError::ConfigDeserializeError(
-                "expected a string enum variant".to_owned(),
+            _ => Err(WrCliError::deserialize_message(
+                "expected a string enum variant",
             )),
         }
     }
@@ -134,9 +134,10 @@ impl<'de, 'a> MapAccess<'de> for MapDeserializer<'a> {
         &mut self,
         seed: V,
     ) -> std::result::Result<V::Value, WrCliError> {
-        let entry = self.value.take().ok_or_else(|| {
-            WrCliError::ConfigDeserializeError("map value requested before key".to_owned())
-        })?;
+        let entry = self
+            .value
+            .take()
+            .ok_or_else(|| WrCliError::deserialize_message("map value requested before key"))?;
         match entry {
             SettingsEntry::Value(value) => seed.deserialize(ConfigDeserializer::value(value)),
             SettingsEntry::Map(map) => seed.deserialize(ConfigDeserializer::map(map)),
@@ -195,8 +196,8 @@ impl<'de> VariantAccess<'de> for UnitVariantAccess {
         self,
         _seed: T,
     ) -> std::result::Result<T::Value, WrCliError> {
-        Err(WrCliError::ConfigDeserializeError(
-            "newtype enum variants are not supported".to_owned(),
+        Err(WrCliError::deserialize_message(
+            "newtype enum variants are not supported",
         ))
     }
 
@@ -205,8 +206,8 @@ impl<'de> VariantAccess<'de> for UnitVariantAccess {
         _len: usize,
         _visitor: V,
     ) -> std::result::Result<V::Value, WrCliError> {
-        Err(WrCliError::ConfigDeserializeError(
-            "tuple enum variants are not supported".to_owned(),
+        Err(WrCliError::deserialize_message(
+            "tuple enum variants are not supported",
         ))
     }
 
@@ -215,8 +216,8 @@ impl<'de> VariantAccess<'de> for UnitVariantAccess {
         _fields: &'static [&'static str],
         _visitor: V,
     ) -> std::result::Result<V::Value, WrCliError> {
-        Err(WrCliError::ConfigDeserializeError(
-            "struct enum variants are not supported".to_owned(),
+        Err(WrCliError::deserialize_message(
+            "struct enum variants are not supported",
         ))
     }
 }

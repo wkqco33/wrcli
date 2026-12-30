@@ -56,7 +56,7 @@ pub enum WrCliError {
     ConfigFileExists(String),
 
     /// serde deserialization failed during `unmarshal`.
-    ConfigDeserializeError(String),
+    ConfigDeserializeError(Box<dyn std::error::Error + Send + Sync>),
 
     /// `watch_config` preconditions (callback/loaded file) are not satisfied.
     ConfigWatchNotReady,
@@ -107,6 +107,11 @@ impl WrCliError {
     /// Convenience constructor to wrap any error as a `UserError`.
     pub fn user<E: std::error::Error + Send + Sync + 'static>(e: E) -> Self {
         WrCliError::UserError(Box::new(e))
+    }
+
+    /// Builds a type-mismatch/missing-key deserialize error from a message.
+    pub(crate) fn deserialize_message(msg: impl Into<String>) -> Self {
+        WrCliError::ConfigDeserializeError(Box::new(DeserializeMessage(msg.into())))
     }
 
     /// Whether this is a usage error. If true, the process exit code is 2 from [`WrCliError::exit_code`].
@@ -247,8 +252,8 @@ impl fmt::Display for WrCliError {
             WrCliError::ConfigFileExists(path) => {
                 write!(f, "config file '{}' already exists", path)
             }
-            WrCliError::ConfigDeserializeError(msg) => {
-                write!(f, "failed to deserialize config: {}", msg)
+            WrCliError::ConfigDeserializeError(source) => {
+                write!(f, "failed to deserialize config: {}", source)
             }
             WrCliError::ConfigWatchNotReady => {
                 write!(
@@ -334,6 +339,7 @@ impl std::error::Error for WrCliError {
             WrCliError::Io(e) => Some(e),
             WrCliError::FileIo { source, .. } => Some(source),
             WrCliError::ConfigParseError { source, .. } => Some(source.as_ref()),
+            WrCliError::ConfigDeserializeError(source) => Some(source.as_ref()),
             _ => None,
         }
     }
@@ -347,10 +353,21 @@ impl From<std::io::Error> for WrCliError {
     }
 }
 
+#[derive(Debug)]
+struct DeserializeMessage(String);
+
+impl fmt::Display for DeserializeMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DeserializeMessage {}
+
 #[cfg(feature = "serde")]
 impl serde::de::Error for WrCliError {
     fn custom<T: fmt::Display>(msg: T) -> Self {
-        WrCliError::ConfigDeserializeError(msg.to_string())
+        WrCliError::deserialize_message(msg.to_string())
     }
 }
 
